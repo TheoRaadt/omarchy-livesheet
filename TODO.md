@@ -50,6 +50,13 @@ beyond the always-out-of-scope notes and the small known rough edges.
       themselves) was left as an easy, still-unstarted follow-on to the
       standard-normal form shipped above — not done, not required by
       the item above.
+    - `sum(A)` — shipped 2026-11-29, a genuine gap in the original
+      Phase 1/2 scoping (the user caught it live: `c:=[a,b]` then
+      `sum(c)=` silently parsed as the undefined variables `s*u*m`
+      rather than erroring usefully, since no `sum` builtin existed at
+      all). Same single-collection shape as `mean`/`median`; unlike
+      every sibling stat function, `sum([])` returns `0` rather than
+      throwing (the fold identity, a deliberate, documented exception).
     - Hypothesis testing (t-tests, p-values, confidence intervals),
       random number generation (livesheet's evaluator has no concept of
       randomness/non-determinism anywhere today — a real product

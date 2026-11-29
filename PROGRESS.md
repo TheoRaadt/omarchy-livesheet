@@ -1734,6 +1734,45 @@ below was verified by building (`bin/build`), running the backend tests
     "norm", which `normcdf(`/`normpdf(` never satisfy), then
     independently re-ran `bin/build`/`bin/test` (clean, 7/7) rather than
     only trusting the implementing session's own report.
+- **Statistical functions — `sum(A)`, a genuine gap in the original
+  Phase 1/2 scoping**, caught live by the user: `a:=3`, `b:=3`,
+  `c:=[a,b]` (a named 1×2 matrix), then `sum(c)=` silently parsed as
+  the three undefined single-letter variables `s*u*m` multiplied
+  together — there was no `sum` builtin at all. Fixed the same day.
+  - Same single-collection shape as `mean`/`median`/etc.
+    (`callStatFn()`/`flattenCollection()`, accepting either a range
+    variable's array or a named matrix) and the same literal-
+    substring-gated-on-`(` dispatch tier as `trace`/`solve`/`mean` —
+    confirmed empirically that typing `sum(` stays plain typed letters
+    rather than auto-tokenizing into MathQuill's native `\sum` command
+    the way `min`/`max` do, and that it doesn't collide with this
+    app's unrelated `$`-prefix Σ-over-range-variable shortcut (a
+    completely different mechanism — a literal `\Sigma` token inserted
+    via `.cmd()`, matched by its own separate check).
+  - **Deliberate exception to every sibling stat function**: `sum([])`
+    returns `0` (the fold identity — the same reason Σ over an empty
+    range is 0) rather than throwing, unlike `mean`/`mode`/etc., for
+    which "of nothing" is genuinely undefined. Documented in the code
+    comment and the `frontend` agent's own memory, specifically flagged
+    so a future session doesn't assume by analogy that every stats
+    builtin throws on an empty collection.
+  - Added to `BUILTIN_FUNCTION_NAMES` (inline completion) at the same
+    time, not as a follow-up — avoiding a repeat of the pre-existing
+    `row`/`col` completion-list omission noted elsewhere in this file.
+  - Verified with a Node-level check of `sumOf()` (plain array,
+    flattened-matrix-shaped array, empty→0, single-element, all-
+    negative, mixed-sign, fractional values) and live in the real app
+    (headless Chromium over the DevTools Protocol, `claude-in-chrome`
+    not connected in that environment), reproducing the user's own
+    exact repro end to end through the real UI functions
+    (`createPendingLine`/`convertToMath`/`convertMathToMatrix`/
+    `addCellToRow`): `a:=3`, `b:=3`, `c:=[a,b]` → `sum(c)=6`; regression-
+    checked `mean(c)=3`/`median(c)=3` and the pre-existing `$i^2=14`
+    range-sum shortcut (over `i:=0…3`) both still work unchanged.
+    `bin/build`/`bin/test` clean, 7/7. Independently re-verified by the
+    manager: read the full diff directly (confirms the exact pattern
+    above, no surprises), independently re-ran `bin/build`/`bin/test`
+    (clean, 7/7).
 - **Common CAS functions from Mathcad/Maple/Wolfram, Phase 1 of 2** —
   `floor(x)`/`ceil(x)`/`round(x)`, `mod(a,b)`, `gcd(a,b)`/`lcm(a,b)`,
   `dot(A,B)`/`cross(A,B)`/`norm(A)`, and `identity(n)`, per the research

@@ -59,3 +59,20 @@ as just `"...="` with no result appended (same try/catch-swallow
 behavior every other evaluator error already uses), and out-of-range
 `p` for quantile/percentile also correctly throws instead of silently
 clamping.
+
+**2026-11-29, follow-up — `sum(A)` added**, closing the one remaining
+gap this Phase 1 batch had left out (user-reported: `c:=[a,b]` then
+`sum(c)=` silently parsed as three undefined single-letter variables
+`s*u*m` instead of calling a builtin, since there was no `sum` at all).
+Same `callStatFn()`/`flattenCollection()` shape as every other single-
+collection stat function here. Unlike `min`/`max`, confirmed empirically
+(the jquery+mathquill.min.js throwaway-harness method, `claude-in-chrome`
+not connected that session so the DevTools-Protocol fallback was used
+instead) that typing "sum(" does NOT auto-tokenize into MathQuill's
+native `\sum` command — it stays plain typed letters — so dispatch is
+the ordinary literal-substring-gated-on-"(" form, not a token match.
+`sumOf([])` deliberately returns `0` (fold identity), unlike every
+other stat function here which throws on an empty collection — a
+deliberate, narrow exception, not an oversight. `BUILTIN_FUNCTION_NAMES`
+updated in the same change (per this file's own dated lesson about not
+repeating the `row`/`col` omission).

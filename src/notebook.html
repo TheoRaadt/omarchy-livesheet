@@ -1007,6 +1007,19 @@
       return Math.max.apply(null, list);
     }
     function rangeOf(list) { return maxOf(list) - minOf(list); }
+    // sum(A) — TODO.md's last remaining stats-backlog gap: a plain
+    // fold-with-+ over a collection (a range variable's values or a
+    // named matrix), same single-collection shape as mean/median/etc.
+    // above. Unlike every OTHER stat function on this page, an empty
+    // collection does NOT throw: 0 is the correct, well-defined answer
+    // for "sum of nothing" (the identity element of +, the same reason
+    // Σ over an empty range would be 0), not an error condition the way
+    // "mean of nothing" or "mode of nothing" genuinely is undefined.
+    function sumOf(list) {
+      var total = 0;
+      for (var i = 0; i < list.length; i++) total += list[i];
+      return total;
+    }
     // quantile(A, p) (p in [0,1]) / percentile(A, p) (p in [0,100], same
     // formula with p scaled by /100 rather than a separate
     // implementation) — the p-th quantile via linear interpolation
@@ -2612,6 +2625,27 @@
         if (src.startsWith("kurtosis", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
           pos += 8;
           return callStatFn(kurtosisOf);
+        }
+        // sum(A) — the one remaining gap in the stats backlog (reported
+        // directly: "c:=[a,b]" then "sum(c)=" didn't work, since there
+        // was no "sum" builtin at all, just three undefined single-letter
+        // variables s/u/m multiplied together). Checked empirically the
+        // same way as every other builtin above (a throwaway MathField,
+        // typing "sum(a,b)" and reading back .latex()): comes back as
+        // plain typed letters ("sum\left(a,b\right)"), NOT MathQuill's
+        // native \sum token — that's a different, unrelated mechanism
+        // (this app's own "$" keybinding inserts the literal command
+        // \Sigma via mathField.cmd(), not the text "sum"; see the
+        // "\Sigma" check far above in this same function, and
+        // reduceOverRange()). So "sum" gets the identical literal-
+        // substring-gated-on-"(" treatment every other multi-letter
+        // builtin name on this page uses, same collision-risk reasoning.
+        // Same single-collection shape as mean/median/etc. via
+        // callStatFn()/flattenCollection() — accepts either a range
+        // variable's values or a named matrix.
+        if (src.startsWith("sum", pos) && (src.startsWith("(", pos + 3) || src.startsWith("\\left(", pos + 3))) {
+          pos += 3;
+          return callStatFn(sumOf);
         }
         // covariance(A, B) / correlation(A, B) / choose(n, k) / permute(n,
         // k) — TODO.md's "statistical functions" Phase 2. Checked
@@ -6462,7 +6496,7 @@
       for (var k in WRAPPED_BUILTINS) names.push(k);
       names.push(
         "trace", "solve", "mean", "median", "variance", "stdev",
-        "mode", "min", "max", "range", "quantile", "percentile", "skewness", "kurtosis",
+        "mode", "min", "max", "range", "quantile", "percentile", "skewness", "kurtosis", "sum",
         "covariance", "correlation", "choose", "permute",
         // "common CAS functions" Phase 1. gcd/lcm are pushed explicitly
         // here, same as det/min/max above, even though they also
