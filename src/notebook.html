@@ -481,7 +481,10 @@
         <tr><td><code>A:[</code></td><td>Names the matrix (only right after <code>A:=</code> with nothing else typed) — makes it a real value</td></tr>
         <tr><td><code>det(A)</code>, <code>trace(A)</code>, <code>A^T</code>, <code>A^-1</code></td><td>Determinant, trace, transpose, inverse (square matrices, except transpose)</td></tr>
         <tr><td><code>solve(expr,x)</code> / <code>solve(A,b)</code></td><td>Solve one equation for <code>x</code>, or the linear system <code>Ax=b</code></td></tr>
-        <tr><td><code>mean(A) median(A) variance(A) stdev(A)</code></td><td>Statistics over the flattened matrix</td></tr>
+        <tr><td><code>mean(A) median(A) mode(A) variance(A) stdev(A)</code></td><td>Statistics over the flattened matrix (population variance/stdev, divide-by-n; mode ties go to the smallest value)</td></tr>
+        <tr><td><code>min(A) max(A) range(A)</code></td><td>Extremes and <code>max-min</code> over the flattened matrix</td></tr>
+        <tr><td><code>quantile(A,p) percentile(A,p)</code></td><td>Type-7 interpolated quantile (<code>p</code> in <code>[0,1]</code> / <code>[0,100]</code>)</td></tr>
+        <tr><td><code>skewness(A) kurtosis(A)</code></td><td>Fisher-Pearson moments (population); <code>kurtosis</code> is excess (normal → 0)</td></tr>
         <tr><td><code>A_{i,j}</code> / <code>A_i</code></td><td>Scalar element at row <code>i</code>, column <code>j</code> (1-indexed); <code>A_i</code> for a single row/column</td></tr>
         <tr><td><code>row(A,i)</code> / <code>col(A,j)</code></td><td>New matrix: just that row/column of <code>A</code> (1-indexed)</td></tr>
       </table>
@@ -948,6 +951,96 @@
       return sumSq / list.length;
     }
     function stdevOf(list) { return Math.sqrt(varianceOf(list)); }
+    // mode/min/max/range/quantile/percentile/skewness/kurtosis (TODO.md's
+    // "statistical functions" item, Phase 1 — every one of these still
+    // fits callStatFn()'s single-collection shape, or callStatFn2()'s
+    // two-collection-plus-scalar shape just below it, same as
+    // mean/median/variance/stdev above; see parseAtom's own dispatch for
+    // each name's empirical MathQuill-tokenization check).
+    //
+    // Tie rule for mode: returns a single scalar (not a matrix of every
+    // tied value) — the SMALLEST value among those tied for highest
+    // frequency, keeping this function's return type consistent with
+    // every other stat function here, which always returns one scalar.
+    // A plain object used as a frequency map stringifies its numeric
+    // keys, so iteration order isn't guaranteed ascending for non-integer
+    // values — the tie-break comparison below is written to not depend
+    // on iteration order at all, it just tracks the best (count, value)
+    // pair seen so far.
+    function modeOf(list) {
+      if (list.length === 0) throw new Error("mode: empty collection");
+      var counts = {};
+      for (var i = 0; i < list.length; i++) {
+        var key = list[i];
+        counts[key] = (counts[key] || 0) + 1;
+      }
+      var bestVal = null, bestCount = -1;
+      for (var k in counts) {
+        if (!counts.hasOwnProperty(k)) continue;
+        var val = Number(k), count = counts[k];
+        if (count > bestCount || (count === bestCount && val < bestVal)) {
+          bestVal = val;
+          bestCount = count;
+        }
+      }
+      return bestVal;
+    }
+    function minOf(list) {
+      if (list.length === 0) throw new Error("min: empty collection");
+      return Math.min.apply(null, list);
+    }
+    function maxOf(list) {
+      if (list.length === 0) throw new Error("max: empty collection");
+      return Math.max.apply(null, list);
+    }
+    function rangeOf(list) { return maxOf(list) - minOf(list); }
+    // quantile(A, p) (p in [0,1]) / percentile(A, p) (p in [0,100], same
+    // formula with p scaled by /100 rather than a separate
+    // implementation) — the p-th quantile via linear interpolation
+    // between order statistics: Hyndman & Fan's "Type 7" method, the
+    // default in both R's quantile() and NumPy's numpy.quantile (see
+    // TODO.md's own research for why this is the standard choice, not an
+    // arbitrary pick among the nine documented quantile conventions).
+    function quantileOf(list, p) {
+      if (list.length === 0) throw new Error("quantile: empty collection");
+      if (p < 0 || p > 1) throw new Error("quantile: p must be between 0 and 1");
+      var sorted = list.slice().sort(function (a, b) { return a - b; });
+      var n = sorted.length;
+      var h = (n - 1) * p;
+      var i = Math.floor(h);
+      var g = h - i;
+      if (i + 1 >= n) return sorted[i];
+      return sorted[i] + g * (sorted[i + 1] - sorted[i]);
+    }
+    function percentileOf(list, p) {
+      if (p < 0 || p > 100) throw new Error("percentile: p must be between 0 and 100");
+      return quantileOf(list, p / 100);
+    }
+    // skewness(A) / kurtosis(A) — third/fourth standardized moment, both
+    // using the unadjusted Fisher-Pearson form (divide by n, not n-1),
+    // consistent with varianceOf()/stdevOf() above being population
+    // statistics rather than sample-corrected (software varies here —
+    // Excel/SPSS/Minitab apply a sample-size correction instead, see
+    // TODO.md's own research — this is a deliberate, documented choice,
+    // not an accident). kurtosis returns EXCESS kurtosis (normal
+    // distribution -> 0, i.e. raw - 3), matching SciPy's and pandas's
+    // default convention, not raw kurtosis (-> 3). A zero-variance
+    // collection (all equal values, or n=1) throws a clear error rather
+    // than silently dividing by zero into Infinity/NaN.
+    function skewnessOf(list) {
+      var m = meanOf(list), sd = stdevOf(list);
+      if (sd === 0) throw new Error("skewness: zero variance");
+      var sum = 0;
+      for (var i = 0; i < list.length; i++) { var d = list[i] - m; sum += d * d * d; }
+      return (sum / list.length) / (sd * sd * sd);
+    }
+    function kurtosisOf(list) {
+      var m = meanOf(list), sd = stdevOf(list);
+      if (sd === 0) throw new Error("kurtosis: zero variance");
+      var sum = 0;
+      for (var i = 0; i < list.length; i++) { var d = list[i] - m; sum += d * d * d * d; }
+      return (sum / list.length) / (sd * sd * sd * sd) - 3;
+    }
 
     // Ctrl+<letter> (lowercase) / Ctrl+Shift+<letter> (uppercase) insert a
     // Greek letter into the focused math/graph/matrix-cell field — see the
@@ -1692,6 +1785,21 @@
         if (usesLeft) eat("\\right)"); else eat(")");
         return fn(m, idx);
       }
+      // Shared by quantile()/percentile(): the two-argument counterpart
+      // of callStatFn() above, the same way callMatrixIndexFn() above is
+      // the two-argument counterpart of callMatrixFn() — a "(" or
+      // "\left(", one expression (either collection shape, via
+      // flattenCollection(), not just a matrix), a comma, then one
+      // scalar expression (the p argument), then the matching close.
+      function callStatFn2(fn) {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft && !eat("(")) throw new Error("expected ( after function name");
+        var arg = parseExpr();
+        if (!eat(",")) throw new Error("expected , between arguments");
+        var p = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+        return fn(flattenCollection(arg), p);
+      }
       // Captures the raw, unevaluated text of one solve(...) argument —
       // up to the next top-level "," or the call's own closing paren,
       // tracking (), {}, and \left(/\right) depth so a nested comma or
@@ -2018,6 +2126,62 @@
         if (src.startsWith("stdev", pos) && (src.startsWith("(", pos + 5) || src.startsWith("\\left(", pos + 5))) {
           pos += 5;
           return callStatFn(stdevOf);
+        }
+        // mode/min/max/range/quantile/percentile/skewness/kurtosis —
+        // TODO.md's "statistical functions" Phase 1 item, a direct
+        // extension of the four population stats just above. Checked
+        // empirically the same way as mean/median/trace/solve/etc. (a
+        // throwaway MathField, typing each name followed by "(" and
+        // reading back .latex()): "mode", "range", "quantile",
+        // "percentile", "skewness", and "kurtosis" all come back as
+        // plain typed letters, none are in MathQuill's native
+        // autoOperatorNames table — so they get the identical literal-
+        // substring-gated-on-"(" treatment every other multi-letter
+        // builtin name above uses, same collision-risk reasoning.
+        if (src.startsWith("mode", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callStatFn(modeOf);
+        }
+        // \min / \max are the one exception: unlike every name above,
+        // MathQuill's own autoOperatorNames table auto-tokenizes a typed
+        // "min"/"max" into the atomic LaTeX commands \min/\max the
+        // instant the third letter lands — there's no way to literally
+        // type three "m-i-n"/"m-a-x" characters into a field at all (the
+        // same gotcha that made Phase 2 units drop "min" as a unit
+        // symbol entirely — see UNIT_TABLE's own comment on "hr" above).
+        // So these match the literal command token, not literal
+        // substring text.
+        if (src.startsWith("\\min", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callStatFn(minOf);
+        }
+        if (src.startsWith("\\max", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callStatFn(maxOf);
+        }
+        if (src.startsWith("range", pos) && (src.startsWith("(", pos + 5) || src.startsWith("\\left(", pos + 5))) {
+          pos += 5;
+          return callStatFn(rangeOf);
+        }
+        // quantile(A, p) / percentile(A, p) take TWO arguments (the
+        // collection, then the scalar p), so they go through
+        // callStatFn2() rather than callStatFn() — see its own comment
+        // above callMatrixIndexFn().
+        if (src.startsWith("quantile", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
+          pos += 8;
+          return callStatFn2(quantileOf);
+        }
+        if (src.startsWith("percentile", pos) && (src.startsWith("(", pos + 10) || src.startsWith("\\left(", pos + 10))) {
+          pos += 10;
+          return callStatFn2(percentileOf);
+        }
+        if (src.startsWith("skewness", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
+          pos += 8;
+          return callStatFn(skewnessOf);
+        }
+        if (src.startsWith("kurtosis", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
+          pos += 8;
+          return callStatFn(kurtosisOf);
         }
         // row(M, i) / col(M, j) — TODO.md's matrix-indexing item. Checked
         // empirically the same way as trace/solve/mean/etc. above (a
@@ -5572,11 +5736,17 @@
     // branch in parseAtom rather than living in the NATIVE_BUILTINS table,
     // so it's added explicitly here), every WRAPPED_BUILTINS key, and the
     // literal-substring-gated-on-"(" names (trace/solve/mean/median/
-    // variance/stdev) that aren't in MathQuill's own table at all — see
+    // variance/stdev/mode/range/quantile/percentile/skewness/kurtosis)
+    // that aren't in MathQuill's own table at all — see
     // PROGRESS.md's matrix-functions/statistical-functions entries for why
     // those specific names are exactly the ones worth completing: they
     // render as plain, unconfirmed italic letters with no visual feedback
-    // until the trailing "(" triggers them, unlike "sin"/"det".
+    // until the trailing "(" triggers them, unlike "sin"/"det". "min"/
+    // "max" are pushed explicitly too, same as "det" above, even though
+    // they auto-tokenize into \min/\max once fully typed (see parseAtom's
+    // own dispatch comment) — completion is still useful for the partial
+    // buffer before that happens, the same reason every NATIVE_BUILTINS
+    // name above (also auto-tokenized) is in this list despite that.
     // transpose/inverse are deliberately absent: they're "^T"/"^-1"
     // operators on a matrix base (see parsePow), not typed function names
     // — there's nothing to complete.
@@ -5585,7 +5755,10 @@
       NATIVE_BUILTINS.forEach(function (entry) { names.push(entry[0].slice(1)); });
       names.push("det");
       for (var k in WRAPPED_BUILTINS) names.push(k);
-      names.push("trace", "solve", "mean", "median", "variance", "stdev");
+      names.push(
+        "trace", "solve", "mean", "median", "variance", "stdev",
+        "mode", "min", "max", "range", "quantile", "percentile", "skewness", "kurtosis"
+      );
       return names;
     })();
     // Below 2 typed characters, almost every letter matches *something*

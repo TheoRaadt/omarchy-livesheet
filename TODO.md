@@ -8,13 +8,14 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-11-29. Physical units Phase 2 and the new
-text-field line type (`"` for plain prose with live embedded math
-regions, `Ctrl+Shift+M` to insert one) shipped 2026-11-27 — see
-`PROGRESS.md`. One real correctness bug was found while verifying the
-text-field feature (pre-existing, unrelated to it) and is queued below.
-A new research item (statistical functions) was added 2026-11-29 —
-research only, not yet implemented or delegated.
+Last updated: 2026-11-29. Physical units Phase 2 and the text-field
+line type shipped 2026-11-27; statistical functions Phase 1 (`mode`,
+`\min`/`\max`, `range`, `quantile`/`percentile`, `skewness`/`kurtosis`)
+shipped 2026-11-29 — see `PROGRESS.md` for all three. One real
+correctness bug was found while verifying the text-field feature
+(pre-existing, unrelated to it) and is queued below. Statistics Phase 2
+(`covariance`/`correlation`, `factorial`/`choose`/`permute`) and the
+explicitly-out-of-scope items below remain queued, not started.
 
 ## Open
 
@@ -42,71 +43,18 @@ research only, not yet implemented or delegated.
   repro/analysis in `.claude/agent-memory/frontend/
   collectdefinitions-equals-bug.md`.
 
-- **Statistical functions — research done, not yet implemented or
-  delegated.** Today's `mean`/`median`/`variance`/`stdev`
-  (`src/notebook.html:920-950`, wired via the `callStatFn()` wrapper
-  around a single flattened collection — a range variable's values or
-  a named matrix, same input `row()`/`col()`/the other stat functions
-  already accept) already cover basic central-tendency/spread. Below
-  is researched, phased candidate list for extending this, each with
-  the convention/formula already resolved so an implementing session
-  doesn't have to re-derive it — grounded in the actual standards these
-  formulas follow in open-source statistics packages (NumPy, R's
-  `stats`), not just "some formula that looks right," per this
-  project's IP-respect rule: adopt the well-established, public-domain
-  *formula*, write the JS fresh from it, never copy another project's
-  source file verbatim.
+- **Statistical functions, Phase 2+ — Phase 1 shipped 2026-11-29 (see
+  `PROGRESS.md`).** Today's `mean`/`median`/`mode`/`min`/`max`/`range`/
+  `variance`/`stdev`/`quantile`/`percentile`/`skewness`/`kurtosis`
+  (`src/notebook.html:920-1046` or so, wired via the `callStatFn()`/
+  `callStatFn2()` wrappers around a single flattened collection — a
+  range variable's values or a named matrix) now cover central
+  tendency, spread, and distribution shape. What's left, still
+  grounded in actual open-source-statistics conventions (NumPy, R's
+  `stats`) rather than guessed formulas, per this project's IP-respect
+  rule: adopt the well-established, public-domain *formula*, write the
+  JS fresh from it, never copy another project's source file verbatim.
 
-  - **Phase 1 — fits the existing single-collection `callStatFn()`
-    shape as-is, no new grammar needed:**
-    - `mode(A)` — most frequent value(s); decide and document a tie
-      rule (e.g. smallest value among ties, or return all tied values
-      as a matrix) before implementing, this project has no precedent
-      to copy from `median`'s own tie-handling (median breaks ties by
-      averaging the two middle values, which doesn't generalize to
-      "most frequent").
-    - `min(A)` / `max(A)` — NOT yet implemented at all (confirmed:
-      no `\min`/`\max` handling anywhere in `evaluateLatex()` today).
-      Directly resolves the loose end Phase 2 units left behind:
-      that work *dropped* `min` as a unit symbol specifically because
-      MathQuill's `autoOperatorNames` auto-tokenizes a typed "min" into
-      the atomic command `\min` before it can ever be literal text (see
-      `collectdefinitions`-era comments in `UNIT_TABLE`) — meaning
-      `\min`/`\max` are sitting there as real, already-auto-recognized
-      MathQuill tokens with NO evaluator meaning yet. Wire them as
-      `NATIVE_BUILTINS`-style entries keyed on the literal tokens
-      `"\min"`/`"\max"` (not a literal-substring "min"/"max" match),
-      each taking ONE collection argument (a range or matrix, same
-      shape as the other stat functions) and returning its extreme
-      value — this sidesteps the whole MathQuill-tokenization problem
-      units hit, rather than working around it.
-    - `range(A)` — trivial, `max(A) - min(A)`, needs nothing new once
-      the above two exist.
-    - `quantile(A, p)` / `percentile(A, p)` — the p-th quantile
-      (`p` in `[0,1]` for `quantile`, `[0,100]` for `percentile`) via
-      linear interpolation between order statistics: sort `A`, compute
-      `h = (n-1)*p`, take `i = floor(h)`, `g = h - i`, result is
-      `sorted[i] + g*(sorted[i+1] - sorted[i])`. This is Hyndman &
-      Fan's "Type 7" method — confirmed via web research to be the
-      *default* in both R's `quantile()` and NumPy's `numpy.quantile`,
-      so it's the unambiguous standard choice, not an arbitrary pick
-      among the nine documented quantile conventions. `median(A)` could
-      be re-expressed as `quantile(A, 0.5)` for free once this exists,
-      though there's no need to actually refactor the existing
-      `medianOf()` — just note they'd agree.
-    - `skewness(A)` / `kurtosis(A)` — pick the **unadjusted
-      Fisher-Pearson form** (third/fourth standardized moment, divided
-      by `n` not `n-1`) for BOTH, to stay consistent with this
-      project's own existing `varianceOf()`/`stdevOf()`, which are
-      already population (divide-by-`n`), not sample-corrected —
-      confirmed via research that software varies here (Excel/SPSS/
-      Minitab apply a sample-size-adjusted correction instead), so this
-      needs to be a stated, deliberate choice, not an accident — document
-      it in the README the same explicit way `gal`'s US-vs-imperial
-      ambiguity got documented. For kurtosis specifically, also decide
-      and document whether to return raw kurtosis (normal distribution
-      → 3) or excess kurtosis (normal → 0, i.e. raw − 3) — both are
-      common, pick one and say so.
   - **Phase 2 — needs a genuinely new grammar shape (two independent
     collections, not one):**
     - `covariance(A, B)` / `correlation(A, B)` — Pearson's r. Unlike
@@ -168,15 +116,13 @@ research only, not yet implemented or delegated.
       value" shape at all) are all out of scope, not silently assumed
       in by any of the above.
   - **Before implementing anything above**: every new multi-letter
-    name (`mode`, `range`, `quantile`, `percentile`, `skewness`,
-    `kurtosis`, `covariance`, `correlation`, `factorial`, `choose`,
-    `permute`) needs the same empirical MathQuill-`autoOperatorNames`
-    collision check this project already requires for every such name
-    (see `livesheet-extend-evaluator`'s own documented gotcha — the
-    real default name table is larger than what's visible in the
-    minified source, expanded programmatically at load time) — none of
-    these has been checked yet, this is research into the STATISTICS,
-    not a MathQuill verification pass.
+    name (`covariance`, `correlation`, `factorial`, `choose`, `permute`)
+    needs the same empirical MathQuill-`autoOperatorNames` collision
+    check Phase 1's own names already got (see
+    `livesheet-extend-evaluator`'s own documented gotcha — the real
+    default name table is larger than what's visible in the minified
+    source, expanded programmatically at load time) — none of these
+    five has been checked yet.
 
 ## Known rough edges (not queued, revisit only if real use asks for them)
 

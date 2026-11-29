@@ -815,3 +815,33 @@ the ones below already were.
      Enter) over hand-rolling CDP `Input.dispatchKeyEvent` — simpler
      and already proven to work, falling back to raw CDP only when
      `claude-in-chrome` itself isn't connected.
+- **2026-11-29** — Built statistics Phase 1 (`mode`/`\min`/`\max`/
+  `range`/`quantile`/`percentile`/`skewness`/`kurtosis`). Confirmed
+  live, both in a throwaway harness AND in the real running app, that
+  the units-Phase-2-era prediction was exactly right: typing "min("/
+  "max(" character-by-character auto-tokenizes into the atomic LaTeX
+  commands `\min`/`\max` the instant the 3rd letter lands — there is
+  no way to type three literal "m-i-n" characters into a field at all,
+  so dispatch has to match the literal token (`src.startsWith("\\min",
+  pos)`), never substring text the way every other multi-letter
+  builtin name here does. This is NOT a `NATIVE_BUILTINS` addition
+  (that table is scalar-only, dispatched via `broadcastUnary()`) — it
+  needs the exact same `callStatFn()`-wrapped shape as `mean`/`median`,
+  just keyed on the token instead of literal text. Also: a
+  two-argument stat function (`quantile(A,p)`) needed its own new
+  helper (`callStatFn2()`) rather than reusing `callMatrixIndexFn()`
+  directly — same two-argument "(" expr "," expr ")" shape, but using
+  `flattenCollection()` instead of requiring a matrix for the first
+  argument, since quantile/percentile accept a range variable too, not
+  just a named matrix. Found a second, non-`line.type` instance of
+  "every dispatcher-like list needs an explicit case for the new
+  thing": the inline code-completion feature's `BUILTIN_FUNCTION_NAMES`
+  candidate list (around line 5744) is built from the evaluator's own
+  data on purpose (so it can't silently drift out of sync with
+  `parseAtom()`), but every literal-substring-gated-on-"(" name
+  (`mean`/`median`/`trace`/`solve`/...) is ALSO pushed there by hand,
+  separately from the dispatch logic itself — a new name added only to
+  `parseAtom` and not also to that push list would work correctly when
+  typed in full, but silently get zero completion-dropdown help while
+  typing it, a regression easy to miss since the feature still
+  "works," it just doesn't help anymore for the new name specifically.

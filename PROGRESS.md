@@ -1555,3 +1555,70 @@ below was verified by building (`bin/build`), running the backend tests
     `=` once to sanity-check it, then use it later — full repro and a
     suggested fix direction are in `.claude/agent-memory/frontend/
     collectdefinitions-equals-bug.md`.
+- **Statistical functions, Phase 1 of 2** — `mode(A)`, `\min(A)`/
+  `\max(A)`, `range(A)`, `quantile(A,p)`/`percentile(A,p)`, and
+  `skewness(A)`/`kurtosis(A)`, extending the existing `mean`/`median`/
+  `variance`/`stdev` (all still population statistics, divide-by-`n`).
+  Research (conventions, phasing, what's out of scope) was done and
+  committed to `TODO.md` ahead of time (2026-11-29, commit `4a1a9bc`),
+  so this session's implementing agent had every formula/convention
+  resolved rather than re-deriving them.
+  - **`mode(A)`** always returns a single scalar — the smallest value
+    among those tied for highest frequency — keeping its return type
+    consistent with every other stat function here (never sometimes-
+    a-matrix). Verified independently by the manager with a genuine
+    tie case the implementing session's own live test happened not to
+    exercise (`M:=[[1,1],[2,2],[3,9]]` → `mode(M)=1`, correctly
+    resolving the 1-vs-2 frequency tie to the smaller value) — the
+    implementing session's Node-level test did cover a real tie, just
+    not its one live-DOM example.
+  - **`\min(A)`/`\max(A)`**: NOT a `NATIVE_BUILTINS` addition (that
+    table is scalar-only, via `broadcastUnary()`) — these reuse
+    `callStatFn()`, the exact same single-collection wrapper `mean`/
+    `median`/etc. use, just matched on the literal MathQuill command
+    token `"\min"`/`"\max"` rather than literal-substring text, since
+    typing "min"/"max" auto-tokenizes into those atomic commands the
+    instant the third letter lands (the same MathQuill
+    `autoOperatorNames` gotcha that made Phase 2 units drop `min` as a
+    unit symbol entirely — this feature resolves that loose end rather
+    than leaving it dangling). Confirmed independently: `min(M)`/
+    `max(M)` render in upright roman font (MathQuill's visual signature
+    for an auto-recognized operator name, same as `\sin`/`\det`), while
+    `mode(M)` renders in italic (plain, unrecognized typed letters) —
+    a visual, independent confirmation of the tokenization claim beyond
+    just trusting `.latex()` readback.
+  - **`quantile(A,p)`/`percentile(A,p)`** use Hyndman & Fan's "Type 7"
+    linear-interpolation method — confirmed via web research to be the
+    default in both R's `quantile()` and NumPy's `numpy.quantile`, not
+    an arbitrary pick among the nine documented quantile conventions.
+    These needed a new two-argument grammar shape: `callStatFn2()`, a
+    sibling of the existing `callStatFn()`/`callMatrixIndexFn()`
+    helpers (a collection via `flattenCollection()`, a comma, then a
+    scalar `p` — deliberately NOT reusing `callMatrixIndexFn()` itself,
+    since that one requires its first argument to already be a matrix,
+    which would have wrongly excluded a plain range variable).
+  - **`skewness(A)`/`kurtosis(A)`** use the unadjusted Fisher-Pearson
+    form (divide by `n`, consistent with this file's existing
+    population `variance`/`stdev`, not the sample-corrected form
+    Excel/SPSS/Minitab use instead). `kurtosis` returns EXCESS kurtosis
+    (normal distribution → 0), matching SciPy's/pandas's default
+    convention, not raw kurtosis (→3) — both are genuine, deliberate,
+    documented choices, not accidents. A zero-variance collection
+    throws a clear error instead of silently producing `NaN`/`Infinity`.
+  - Every new multi-letter name was individually checked for a MathQuill
+    `autoOperatorNames` collision (per this project's own established
+    gotcha) — only `min`/`max` collide; `mode`/`range`/`quantile`/
+    `percentile`/`skewness`/`kurtosis` all render as plain typed
+    letters, confirmed empirically rather than assumed.
+  - Verified independently by the manager, not just trusting the
+    delegated report: read the full diff directly, confirmed the
+    Type-7 quantile formula and all four new statistics' math by hand,
+    confirmed `bin/test` still 7/7 and the extracted script still
+    `node --check`-clean, then live-verified via `claude-in-chrome`
+    against the real page — the genuine mode-tie case above, plus
+    `min(M)=1`/`max(M)=9` against the same matrix, both via real
+    character-by-character typing (not simulated tokens).
+  - **Phase 2** (`covariance`/`correlation`, `factorial`/`choose`/
+    `permute`) and everything flagged out of scope (Gamma-function
+    distributions, `normcdf`/`normpdf`, hypothesis testing, RNG,
+    histograms) remain in `TODO.md`, not started.

@@ -114,9 +114,21 @@ a **named matrix** is a real value later lines can use:
   `solve(A, b)` solves the linear system `Ax = b` for a named matrix
   `A` and column vector `b` — which call you get depends on whether
   the second argument is already a matrix-bound variable
-- `mean(A)`, `median(A)`, `variance(A)` (population, divide-by-`n`),
-  and `stdev(A)` — same four statistics a range variable's own values
-  accept, reading the matrix flattened row-major
+- `mean(A)`, `median(A)`, `mode(A)`, `variance(A)` (population,
+  divide-by-`n`), `stdev(A)`, `min(A)`, `max(A)`, `range(A)` (`max(A) -
+  min(A)`), `quantile(A, p)` (`p` in `[0,1]`), `percentile(A, p)` (`p`
+  in `[0,100]`, same formula), `skewness(A)`, and `kurtosis(A)` —
+  statistics a range variable's own values accept too, reading a
+  matrix flattened row-major. `mode` breaks a frequency tie by
+  returning the smallest tied value, not a list of every tied value.
+  `quantile`/`percentile` interpolate linearly between order statistics
+  (Hyndman & Fan's "Type 7" method — the default in both R's
+  `quantile()` and NumPy's `numpy.quantile`). `skewness`/`kurtosis` use
+  the unadjusted Fisher-Pearson form — population, not sample-corrected,
+  the same convention `variance`/`stdev` already use, not the
+  sample-size-adjusted correction Excel/SPSS/Minitab apply — and
+  `kurtosis` is *excess* kurtosis (normal distribution → 0, matching
+  SciPy/pandas's default, not raw kurtosis's → 3)
 - `A_{i,j}` (typed as a subscript) is the scalar element at row `i`,
   column `j`, 1-indexed; `A_i` is the `i`-th element when `A` is a
   single row or column (an error otherwise, telling you to use
