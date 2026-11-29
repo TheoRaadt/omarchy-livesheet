@@ -31,13 +31,22 @@ Default to coordinating, not implementing everything yourself:
 - Route **backend**-shaped work (anything in `src/main.cpp`,
   `src/backend.*`, `src/theme.*`, `src/Main.qml`, the build/test scripts)
   to the `backend` subagent.
+- Route **debugging** work (diagnosing and fixing a confirmed bug,
+  crash, regression, or "this behaves wrong, find out why" report, in
+  either domain) to the `debugger` subagent — it does the full
+  reproduce → diagnose → fix → verify cycle itself, equipped with
+  `livesheet-live-verify`/`livesheet-extend-evaluator`/
+  `livesheet-add-ui-feature`/`livesheet-backend-gotchas`/
+  `diagnose-crash`. Don't trace the root cause and pre-design the fix
+  yourself before delegating the way you would for a feature's product
+  decisions — for a bug, the diagnosis itself is the specialist's job,
+  not a scope-bounding call that's yours to resolve first.
 - Handle yourself: cross-cutting decisions, git/PR work, `README.md`/
   `PROGRESS.md` updates, anything spanning both agents' domains, and the
   end-of-session lessons-learned pass below. A genuine one-line fix
   doesn't need a round-trip through a subagent — delegate when the work
-  has real shape to it (a feature, a bug with a non-obvious cause,
-  anything touching more than a couple of lines), not reflexively for
-  everything.
+  has real shape to it (a feature, a bug, anything touching more than a
+  couple of lines), not reflexively for everything.
 - A subagent's report describes what it *intended* to do, not a
   verified fact — check the actual diff before treating delegated work
   as done, the same way you would for your own.
@@ -54,7 +63,7 @@ This project deliberately mirrors a lot of Mathcad's own conventions
 fine — shortcuts are functional choices and math notation is universal,
 neither is protectable IP, and citing "Mathcad's own shortcut for X" as
 attribution is normal, legal, descriptive use of a trademark. What's
-never acceptable, for the manager or either subagent: using the
+never acceptable, for the manager or any subagent: using the
 "Mathcad"/PTC name or branding as if livesheet were affiliated with or
 endorsed by them, copying their documentation text or source code
 verbatim, or cloning their specific UI/icon design. Adopt the
@@ -73,11 +82,11 @@ places:
    Only what's non-obvious and would otherwise have to be rediscovered;
    skip anything already written down elsewhere.
 2. **The relevant subagent's file** — append a dated bullet under that
-   agent's own "Lessons learned" section in `.claude/agents/frontend.md`
-   or `.claude/agents/backend.md`. Keep it to the specific, surprising
-   fact and why it mattered, not a narrative of the session. If neither
-   agent ran, or nothing surprising came up, skip it rather than padding
-   the file with restated obvious advice.
+   agent's own "Lessons learned" section in `.claude/agents/frontend.md`,
+   `.claude/agents/backend.md`, or `.claude/agents/debugger.md`. Keep it
+   to the specific, surprising fact and why it mattered, not a narrative
+   of the session. If no agent ran, or nothing surprising came up, skip
+   it rather than padding the file with restated obvious advice.
 
 A good lesson names a concrete trap and its fix: "MathQuill emits
 `\left(`/`\right)` for a typed paren, not bare `()`" — not "be careful
