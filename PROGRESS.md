@@ -1840,3 +1840,57 @@ below was verified by building (`bin/build`), running the backend tests
   "obvious" fix, check whether it silently breaks some other currently-
   correct adjacent case. `CLAUDE.md`'s routing rules and lessons-learned
   ritual were updated to include it alongside `frontend`/`backend`.
+- **Common CAS functions from Mathcad/Maple/Wolfram, Phase 2 of 2** —
+  `rank(A)` and `eigenvals(A)`, completing the Phase 1/2 split
+  `TODO.md` laid out. This is the first iterative numerical algorithm
+  in the codebase (`solve`/`inverse` are direct, finite Gauss-Jordan
+  methods) — scoped carefully given that.
+  - **`rank(A)`**: row-echelon reduction (NOT built on the shared
+    `gaussJordanEliminate()`, which is square-only and throws on a
+    singular matrix — wrong for rank, where a rank-deficient input is
+    the normal case to handle, not an error). Accepts non-square
+    matrices too, since rank is defined for any shape. Reuses the same
+    plain absolute `1e-12` "effectively zero" tolerance `determinantOf()`/
+    `gaussJordanEliminate()` already use elsewhere, for consistency
+    with established precedent rather than inventing a new scale-
+    relative scheme.
+  - **`eigenvals(A)`**: **deliberately restricted to symmetric matrices
+    only in v1** — a real, considered scope decision the manager made
+    before delegating, not left open for the implementer to guess at.
+    A non-symmetric real matrix can have genuinely complex eigenvalues
+    (e.g. a plain 2D rotation matrix), which would collide with this
+    project's standing, deliberate exclusion of complex numbers
+    everywhere else in the grammar; a symmetric matrix is mathematically
+    guaranteed only real eigenvalues, so this scope sidesteps that
+    conflict entirely rather than working around it. Implemented via
+    the classical (cyclic) Jacobi eigenvalue algorithm — the standard,
+    centuries-old linear-algebra method, not any vendor's proprietary
+    expression, consistent with this project's IP-respect rule. Returns
+    a new column matrix sorted largest-first, matching Mathcad's own
+    documented convention (confirmed via this session's earlier
+    research, not assumed).
+  - Neither name collides with MathQuill's `autoOperatorNames` table
+    (unlike `min`/`max`/`det`/`gcd`/`lcm` earlier this session) — both
+    use the same literal-substring-gated-on-`"("` dispatch `trace`
+    already does, via the identical `callMatrixFn()` single-matrix-
+    argument helper `trace`/`det` already share.
+  - Verified independently by the manager, not just trusting the
+    delegated report: hand-traced `rankOf()`'s elimination by hand
+    against a known rank-deficient matrix, and hand-traced the Jacobi
+    rotation formulas against the classic `[[2,1],[1,2]]` → eigenvalues
+    `3,1` textbook example (confirmed against the standard, published
+    linear-algebra formulas, not just trusting the agent's own math),
+    confirmed `bin/test` still 7/7 and the extracted script still
+    `node --check`-clean, then live-verified via `claude-in-chrome`
+    with real keystrokes: `eigenvals(B)` for `B:=[[2,1],[1,2]]` gives
+    the column matrix `[3,1]`; `rank(B)=2` (full rank); `rank(C)=1` for
+    the rank-deficient `C:=[[1,2],[2,4]]`; and `eigenvals(D)=` for the
+    non-symmetric `D:=[[1,2],[3,4]]` correctly threw and left the line
+    un-evaluated, with no result appended.
+  - This closes out the entire common-CAS-functions backlog item —
+    nothing from it remains open in `TODO.md` except the always-out-of-
+    scope items (Bessel/wavelet/Fourier/finance functions, curve
+    fitting, differential-equation solvers, complex numbers, symbolic
+    limits/series, general polynomial root-finding, matching Maple's/
+    Mathematica's full symbolic-simplification depth), which were never
+    phased work to begin with.

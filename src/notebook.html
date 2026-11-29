@@ -497,6 +497,8 @@
         <tr><td><code>dot(A,B)</code> / <code>cross(A,B)</code></td><td>Dot product (equal-length vectors) / 3D cross product (exactly 3 elements each, returns a new 3×1 matrix)</td></tr>
         <tr><td><code>norm(A)</code></td><td>Euclidean norm/magnitude of a vector</td></tr>
         <tr><td><code>identity(n)</code></td><td>New <code>n</code>×<code>n</code> identity matrix (<code>n</code> a positive integer)</td></tr>
+        <tr><td><code>rank(A)</code></td><td>Matrix rank via row-echelon reduction (any shape, square or not); entries within <code>1e-12</code> of zero count as zero</td></tr>
+        <tr><td><code>eigenvals(A)</code></td><td>Eigenvalues of a <em>symmetric</em> matrix only (returns a new column matrix, largest first) — a non-symmetric matrix errors, since it could have complex eigenvalues this app doesn't support</td></tr>
       </table>
 
       <h3>Graphs</h3>
@@ -1702,6 +1704,127 @@
       for (var i = 0; i < n; i++) sum += rows[i][i];
       return sum;
     }
+    // rank(M) — TODO.md's "common CAS functions" Phase 2. Matrix rank via
+    // row-echelon reduction, counting the rows actually used as pivots.
+    // Deliberately NOT built on the shared gaussJordanEliminate() below —
+    // that helper requires a square matrix and THROWS on a singular one
+    // (correct for inverse()/solve(), wrong here: a rank-deficient matrix
+    // is the normal case this function has to handle, not an error). Also
+    // accepts a non-square (rectangular) matrix, unlike det/trace/inverse
+    // above — rank is defined for any m x n matrix. For each column left
+    // to right, picks the largest-magnitude candidate pivot among the
+    // rows not yet consumed as a pivot; if it's below the tolerance, that
+    // column adds no rank and is skipped (no row consumed); otherwise it
+    // pivots, eliminates below it, and consumes one row. Uses the same
+    // plain absolute 1e-12 "effectively zero" tolerance determinantOf()/
+    // gaussJordanEliminate() already use elsewhere in this file (a real
+    // PTC community thread, found during research for this feature,
+    // reported a matrix showing rank 410 instead of 413 purely from
+    // ~1e-17 round-off noise — this tolerance is what keeps that kind of
+    // noise from being counted as an extra pivot here too).
+    function rankOf(m) {
+      var rows = m.rows.map(function (r) { return r.slice(); });
+      var R = rows.length, C = R ? rows[0].length : 0;
+      if (R === 0 || C === 0) throw new Error("rank: matrix must not be empty");
+      var rank = 0;
+      for (var col = 0; col < C && rank < R; col++) {
+        var pivotRow = rank;
+        for (var r = rank + 1; r < R; r++) {
+          if (Math.abs(rows[r][col]) > Math.abs(rows[pivotRow][col])) pivotRow = r;
+        }
+        if (Math.abs(rows[pivotRow][col]) < 1e-12) continue; // no pivot here: doesn't add rank
+        if (pivotRow !== rank) { var tmp = rows[rank]; rows[rank] = rows[pivotRow]; rows[pivotRow] = tmp; }
+        for (var r2 = rank + 1; r2 < R; r2++) {
+          var factor = rows[r2][col] / rows[rank][col];
+          for (var j = col; j < C; j++) rows[r2][j] -= factor * rows[rank][j];
+        }
+        rank++;
+      }
+      return rank;
+    }
+    // eigenvals(M) — TODO.md's "common CAS functions" Phase 2, v1 scope
+    // DELIBERATELY restricted to SYMMETRIC matrices only (checked below,
+    // same 1e-12 tolerance as rank() above). Reason, not just rule: a
+    // non-symmetric real matrix can have genuinely COMPLEX eigenvalues
+    // (e.g. a plain 2D rotation matrix) — this project excludes complex
+    // numbers everywhere else in the grammar (see matchIdentifierAt()'s
+    // own note on deliberately excluding i/j), and a real symmetric
+    // matrix is mathematically guaranteed to have only real eigenvalues,
+    // so restricting to symmetric matrices sidesteps that conflict
+    // entirely instead of working around it. A general (non-symmetric)
+    // matrix needs a fundamentally different algorithm (QR, say) anyway —
+    // explicitly out of scope for this v1, not just unimplemented.
+    //
+    // Algorithm: the classical (cyclic) Jacobi eigenvalue method —
+    // repeatedly find the current largest-magnitude off-diagonal entry's
+    // (p,q) position is NOT tracked; instead every sweep visits every
+    // off-diagonal pair (p,q) once in order and zeroes each one with its
+    // own Givens rotation, applied as a similarity transform (so the
+    // matrix's eigenvalues are preserved even though its entries change).
+    // Repeating sweeps drives every off-diagonal entry toward 0, leaving
+    // the eigenvalues on the diagonal. Stops once the largest off-diagonal
+    // magnitude is below 1e-10 (looser than rank()'s 1e-12 structural-zero
+    // check above — appropriate for an iterative convergence criterion,
+    // not an exact structural one), or after 100 sweeps regardless (a
+    // termination guarantee only — a well-conditioned real symmetric
+    // matrix should converge well before this cap binds in practice; if
+    // it is hit anyway, the current diagonal is still returned as the
+    // best available answer rather than throwing).
+    function eigenvalsOf(m) {
+      var rows = m.rows, n = rows.length;
+      if (n === 0 || rows.some(function (r) { return r.length !== n; })) {
+        throw new Error("eigenvals: matrix must be square");
+      }
+      for (var si = 0; si < n; si++) {
+        for (var sj = si + 1; sj < n; sj++) {
+          if (Math.abs(rows[si][sj] - rows[sj][si]) > 1e-12) {
+            throw new Error("eigenvals: v1 only supports symmetric matrices");
+          }
+        }
+      }
+      var A = rows.map(function (r) { return r.slice(); });
+      for (var sweep = 0; sweep < 100; sweep++) {
+        var maxOffDiag = 0;
+        for (var ii = 0; ii < n; ii++) {
+          for (var jj = 0; jj < n; jj++) {
+            if (ii !== jj) maxOffDiag = Math.max(maxOffDiag, Math.abs(A[ii][jj]));
+          }
+        }
+        if (maxOffDiag < 1e-10) break;
+        for (var p = 0; p < n - 1; p++) {
+          for (var q = p + 1; q < n; q++) {
+            var apq = A[p][q];
+            if (apq === 0) continue;
+            // Givens rotation angle that zeroes A[p][q]/A[q][p], via the
+            // standard numerically-stable t/c/s formulation (avoids
+            // computing an explicit angle via atan2 and its trig calls).
+            var theta = (A[q][q] - A[p][p]) / (2 * apq);
+            var t = (theta >= 0 ? 1 : -1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+            var c = 1 / Math.sqrt(t * t + 1);
+            var s = t * c;
+            var app = A[p][p], aqq = A[q][q];
+            A[p][p] = app - t * apq;
+            A[q][q] = aqq + t * apq;
+            A[p][q] = 0;
+            A[q][p] = 0;
+            for (var k = 0; k < n; k++) {
+              if (k === p || k === q) continue;
+              var akp = A[k][p], akq = A[k][q];
+              A[k][p] = A[p][k] = c * akp - s * akq;
+              A[k][q] = A[q][k] = s * akp + c * akq;
+            }
+          }
+        }
+      }
+      var diag = [];
+      for (var d = 0; d < n; d++) diag.push(A[d][d]);
+      // Descending order, matching Mathcad's own documented convention
+      // (PTC's help states eigenvalues come back sorted largest to
+      // smallest) — a reasonable, well-grounded convention to adopt, not
+      // an arbitrary pick.
+      diag.sort(function (a, b) { return b - a; });
+      return makeMatrix(diag.map(function (v) { return [v]; }));
+    }
     // Validates a 1-indexed matrix index (M_i, M_{i,j}, row(M,i), col(M,j)):
     // must be a finite number within 1e-9 of an integer (the same
     // tolerance the range-definition step check above uses for "close
@@ -2544,6 +2667,29 @@
         if (src.startsWith("identity", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
           pos += 8;
           return callScalarToMatrixFn(identityOf);
+        }
+        // rank(M) / eigenvals(M) — TODO.md's "common CAS functions"
+        // Phase 2. Checked empirically the same way as every other
+        // builtin above (a throwaway MathField, typing "rank(2,3)" /
+        // "eigenvals(2,3)" and reading back .latex()): neither collides
+        // with MathQuill's native autoOperatorNames table (both come back
+        // as plain typed letters, "rank\left(2,3\right)"/
+        // "eigenvals\left(2,3\right)", unlike "min"/"max"/"det"/"gcd"
+        // above) — so both get the identical literal-substring-gated-
+        // on-"(" treatment every other multi-letter builtin name above
+        // uses. Both take a single matrix argument and go through
+        // callMatrixFn() — exactly the same shape \det/trace above
+        // already use (rank() can return a plain scalar from a matrix
+        // argument that need not be square; eigenvalsOf() returns a new
+        // column matrix — callMatrixFn() itself doesn't care which, it
+        // only validates the INPUT is a matrix and hands it to fn()).
+        if (src.startsWith("rank", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callMatrixFn(rankOf);
+        }
+        if (src.startsWith("eigenvals", pos) && (src.startsWith("(", pos + 9) || src.startsWith("\\left(", pos + 9))) {
+          pos += 9;
+          return callMatrixFn(eigenvalsOf);
         }
         // Multi-letter unit symbols (kg, mol, cd, Pa, Hz — see the units
         // database above): checked as a literal substring match, same
@@ -6260,7 +6406,12 @@
         // completion is still useful for the partial buffer before that
         // happens. floor/ceil/round/mod/dot/cross/norm/identity are
         // plain literal-substring names, same tier as mean/trace/etc.
-        "floor", "ceil", "round", "mod", "gcd", "lcm", "dot", "cross", "norm", "identity"
+        "floor", "ceil", "round", "mod", "gcd", "lcm", "dot", "cross", "norm", "identity",
+        // "common CAS functions" Phase 2. Both are plain literal-
+        // substring names, same tier as floor/mean/trace/etc. above —
+        // checked empirically, neither collides with MathQuill's native
+        // autoOperatorNames table (unlike min/max/det/gcd above).
+        "rank", "eigenvals"
       );
       return names;
     })();

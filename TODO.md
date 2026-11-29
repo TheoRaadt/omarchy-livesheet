@@ -8,15 +8,17 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-11-29. Physical units Phase 2 and the text-field
-line type shipped 2026-11-27; statistical functions Phase 1 AND Phase 2,
-common-CAS-functions Phase 1 (`floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/
-`dot`/`cross`/`norm`/`identity`), and the pre-existing `=`-readback bug
-(found while verifying the text-field feature) are all shipped/fixed
-2026-11-29 — see `PROGRESS.md` for all of it. A new `debugger` subagent
-was also added this session (`.claude/agents/debugger.md`) for future
-bug/crash diagnosis, separate from `frontend`/`backend`'s feature work.
-Common-CAS-functions Phase 2 (`rank`/`eigenvals`) remains queued below.
+Last updated: 2026-11-29. Physical units Phase 2, the text-field line
+type, statistical functions (both phases), common-CAS-functions (both
+phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
+`identity`/`rank`/`eigenvals`), and the pre-existing `=`-readback bug
+are all shipped/fixed — see `PROGRESS.md` for all of it. Both the
+statistics and common-CAS-functions backlog items are now fully closed
+except their always-out-of-scope items below (never phases to begin
+with). A new `debugger` subagent was also added this session
+(`.claude/agents/debugger.md`) for future bug/crash diagnosis, separate
+from `frontend`/`backend`'s feature work. Nothing is currently queued
+beyond the always-out-of-scope notes and the small known rough edges.
 
 ## Open
 
@@ -63,35 +65,15 @@ Common-CAS-functions Phase 2 (`rank`/`eigenvals`) remains queued below.
       value" shape at all) are all out of scope, not silently assumed
       in by any of the above.
 
-- **Common CAS functions from Mathcad/Maple/Wolfram, Phase 2 — Phase 1
+- **Common CAS functions from Mathcad/Maple/Wolfram — both phases
   shipped 2026-11-29 (see `PROGRESS.md`).** `floor`/`ceil`/`round`/
-  `mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/`identity` are all implemented.
-  Still grounded in actual research (PTC's own help pages) and this
-  project's IP-respect rule (generic terminology shared across all
-  three systems, this project's own existing lowercase naming
-  convention, never a vendor's distinctive branding/language design —
-  see `ip-respect-rule` memory/CLAUDE.md):
-  - **Phase 2 — bigger, each its own real numerical-algorithm design,
-    not drive-by additions:**
-    - `rank(M)` — matrix rank via Gaussian elimination, reusing the
-      existing Gauss-Jordan machinery `solve(A,b)`/`A^-1` already have
-      (count non-zero pivot rows after reduction). Needs a deliberate
-      numerical-noise tolerance decision — a real PTC community thread
-      (found during research) reported a matrix showing 413 nonzero
-      eigenvalues but rank 410, because of ~1e-17 round-off noise that
-      should be treated as zero; Mathcad's own `rank` already accounts
-      for this. Pick and document an epsilon, don't leave it as an
-      accident of floating-point comparison.
-    - `eigenvals(M)` — eigenvalues of a general real matrix. This is a
-      SUBSTANTIALLY bigger lift than anything in the matrix machinery
-      so far: `solve`/`inverse` are direct methods (Gauss-Jordan,
-      finite, exact up to float precision); eigenvalues need an
-      iterative numerical algorithm (e.g. the QR algorithm for a
-      general matrix, or the simpler Jacobi eigenvalue algorithm if
-      scope is narrowed to symmetric matrices only for v1) with
-      convergence/tolerance/iteration-limit considerations this
-      project has no precedent for at all. Treat as its own standalone
-      design session, not bundled into Phase 1's quick wins.
+  `mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/`identity`/`rank`/`eigenvals`
+  are all implemented (`eigenvals` deliberately restricted to symmetric
+  matrices only — a non-symmetric real matrix can have genuinely
+  complex eigenvalues, which would collide with this project's standing
+  exclusion of complex numbers; a real QR-based general-matrix version
+  would need to lift that exclusion first, a separate decision, not
+  assumed here). Only the always-out-of-scope items below remain:
   - **Explicitly out of scope** (either too niche/domain-specific for
     a lean engineering notebook, or requires fundamentally new
     subsystems this project has deliberately never built): Bessel
@@ -115,12 +97,6 @@ Common-CAS-functions Phase 2 (`rank`/`eigenvals`) remains queued below.
     symbolic-simplification engines (those ARE the deep, decades-built
     core of those specific products — not a gap to close, a different
     scale of product entirely).
-  - **Before implementing anything above**: `rank`/`eigenvals` each
-    need the same empirical MathQuill-`autoOperatorNames` collision
-    check every prior builtin addition got (Phase 1's ten names are
-    already checked and shipped — `gcd`/`lcm` turned out to collide and
-    were handled via token-based dispatch, same pattern `min`/`max`
-    needed in statistics Phase 1; the other eight are confirmed clean).
 
 ## Known rough edges (not queued, revisit only if real use asks for them)
 

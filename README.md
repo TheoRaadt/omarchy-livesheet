@@ -176,6 +176,21 @@ a **named matrix** is a real value later lines can use:
   (Frobenius) norm
 - `identity(n)` returns a new `n`×`n` identity matrix; `n` must be a
   positive integer
+- `rank(A)` returns the matrix's rank (row-echelon reduction, counting
+  non-zero pivot rows) — unlike `det`/`trace`/`inverse`, it accepts a
+  non-square matrix too, since rank is defined for any shape. An entry
+  within `1e-12` of zero (the same absolute tolerance `det`/`inverse`
+  already use elsewhere) is treated as zero, so ordinary floating-point
+  round-off noise doesn't get counted as an extra pivot
+- `eigenvals(A)` returns a new column matrix of `A`'s eigenvalues,
+  largest first (Mathcad's own documented sort convention), via the
+  classical (cyclic) Jacobi eigenvalue algorithm. v1 only accepts a
+  **symmetric** matrix — anything else is a clear error, not an
+  attempt — because a non-symmetric real matrix can have genuinely
+  complex eigenvalues (e.g. a plain 2D rotation matrix), which this
+  app's grammar excludes everywhere else; a real symmetric matrix is
+  guaranteed to have only real eigenvalues, so this scope sidesteps
+  that conflict rather than working around it
 - A result that's itself a matrix (`A^T`, `solve(A,b)`, `row(A,i)`, ...)
   displays as a real typeset matrix next to the `=`, not a flat list
 
