@@ -2784,6 +2784,125 @@
       if (name === null) return null;
       return { name: name, rest: latex.slice(name.length) };
     }
+    // Finds the index of the LAST top-level "=" in `s` — depth 0, i.e.
+    // not nested inside (){}/\left(\right)/\frac{}{}/etc. — or -1 if
+    // there is none. Same bracket/depth-tracking rules as
+    // captureRawArg() above (\left(/\right) count as 6/7-character
+    // tokens; bare (/{ and )/} count as one character each), copied
+    // rather than shared because captureRawArg() mutates the live
+    // parser's own pos/src state and this needs to scan an arbitrary
+    // standalone string instead. Used by stripStaleEvaluatedSuffix()
+    // below to find where a definition's raw latex might have a stale,
+    // auto-appended "=<result>" tacked onto the end.
+    function findLastTopLevelEquals(s) {
+      var depth = 0, last = -1;
+      for (var i = 0; i < s.length; ) {
+        if (s.startsWith("\\left(", i)) { depth++; i += 6; continue; }
+        if (s.startsWith("\\right)", i)) { depth--; i += 7; continue; }
+        if (s[i] === "(" || s[i] === "{") { depth++; i++; continue; }
+        if (s[i] === ")" || s[i] === "}") { depth--; i++; continue; }
+        if (depth === 0 && s[i] === "=") { last = i; }
+        i++;
+      }
+      return last;
+    }
+    // Evaluates `s` as a definition's RHS would be evaluated — a range
+    // definition (parseRangeDefinition(), for "\ldots"-bearing syntax)
+    // if it looks like one, otherwise a plain evaluateLatex() — the
+    // same two-path logic collectDefinitionFromLatex() itself uses just
+    // below. Shared out so stripStaleEvaluatedSuffix()'s own "does this
+    // prefix actually evaluate" check can validate a range variable's
+    // own RHS too (plain evaluateLatex() alone can't: it has no case
+    // for "\ldots" at all, that syntax only ever gets handled via
+    // parseRangeDefinition()).
+    function evaluateDefinitionRhs(s, vars, funcs) {
+      var range = parseRangeDefinition(s, vars, funcs);
+      return range !== null ? range : evaluateLatex(s, vars, funcs);
+    }
+    // Strips a stale, auto-appended "=<result>" suffix from a
+    // definition's raw RHS latex, if (and only if) one is PROVABLY
+    // there — never on suspicion alone. The bug this exists to fix:
+    // insertChar()'s own "=" handling (for a math line) and
+    // evaluateProgramAndAppend()'s trigger (for a program block's own
+    // last statement) both type the *computed result* directly into
+    // the same field a plain-number result came from — so pressing "="
+    // on "x:=5" permanently turns that field's own raw latex into
+    // "x:=5=5". Anything that later re-reads that raw latex to find
+    // the definition's RHS (collectDefinitionFromLatex(), or a
+    // program's own repeated "=" press re-reading its last statement's
+    // field) would otherwise hand "5=5" to evaluateLatex(), whose
+    // top-level entry point is parseComparisonExpr() (added for program
+    // blocks' condition fields, 2026-11-25) — so "5=5" parses as a
+    // COMPARISON (true, i.e. 1), not "5, plus a stale trailing =5".
+    //
+    // Deliberately does NOT just strip everything after the first "="
+    // unconditionally: "y:=3=4" (typed directly, character by
+    // character, never evaluated via the "=" key) is legitimate syntax
+    // today for a comparison-valued definition (y=0) — a fix that
+    // stripped on suspicion alone would silently turn this into y=3,
+    // breaking a currently-correct case. So each strip is individually
+    // proven first:
+    //   - find the LAST top-level "=" (findLastTopLevelEquals());
+    //     none at all -> nothing to strip, return `rhs` unchanged.
+    //   - split there into `prefix`/`suffix`; try evaluating `prefix`
+    //     (evaluateDefinitionRhs(), so a range's own RHS can validate
+    //     too) — if THAT throws, stop and return the current `rhs`
+    //     as-is, don't guess.
+    //   - an EMPTY suffix (a bare dangling trailing "=") is
+    //     unambiguous — insertChar()'s "=" handling types only a bare
+    //     "=" and nothing else for a matrix/quantity/range result (the
+    //     actual value renders as a separate DOM widget, or — for a
+    //     range — evaluateAndAppend()'s plain evaluateLatex() call
+    //     always throws on "\ldots" syntax, leaving just the "=" with
+    //     nothing after it). No legitimate syntax has an empty RHS
+    //     after a comparison's "=", so always strip.
+    //   - a NON-empty suffix only strips when `prefix`'s value is a
+    //     plain number (not a matrix/quantity — those never get a
+    //     non-empty suffix baked in, so a match here would be
+    //     coincidence, not proof) AND the suffix is EXACTLY
+    //     formatNumber() of that number — the same formatting
+    //     insertChar()'s "=" handling itself used to produce it. If
+    //     either check fails, stop and return the current `rhs` as-is;
+    //     this is what correctly leaves "y:=3=4" alone, since "4" can
+    //     never equal formatNumber(evaluateLatex("3")) = "3".
+    //
+    // Recurses into `prefix` FIRST, before validating/evaluating it —
+    // not just a flat "find the last = and check once" — so a cascade
+    // of repeated "=" presses (each one baking in ANOTHER "=<result>"
+    // pair, e.g. "5" -> "5=5" -> "5=5=5" -> ...) is unwound from the
+    // innermost pair outward. Found live, not anticipated at design
+    // time: a flat, non-recursive version correctly handled exactly
+    // ONE stale "=<result>" pair but broke on a second one — for
+    // "5=5=5", splitting at the LAST "=" gives prefix "5=5", and
+    // evaluating THAT raw (unstripped) prefix via plain evaluateLatex()
+    // misreads it as its own comparison (5==5 -> 1, a valid-looking but
+    // spurious number) rather than recognizing it as "5 with a stale
+    // =5" — which then fails the outer suffix check and aborts the
+    // strip entirely. Recursing into the prefix first makes the inner
+    // "5=5" collapse to "5" before the outer check ever runs, so the
+    // outer check correctly validates against the real value.
+    //
+    // One deliberate, accepted gap: "y:=3=3" typed directly (an
+    // intentional, self-referential, always-true tautological
+    // comparison) is misread as y=3 instead of y=1, because the
+    // self-verification above coincidentally matches. Accepted as a
+    // tradeoff for fixing the overwhelmingly common real bug — nobody
+    // meaningfully writes a self-comparison like this.
+    function stripStaleEvaluatedSuffix(rhs, vars, funcs) {
+      var eqAt = findLastTopLevelEquals(rhs);
+      if (eqAt === -1) return rhs;
+      var prefix = rhs.slice(0, eqAt), suffix = rhs.slice(eqAt + 1);
+      var strippedPrefix = stripStaleEvaluatedSuffix(prefix, vars, funcs);
+      var prefixValue;
+      try { prefixValue = evaluateDefinitionRhs(strippedPrefix, vars, funcs); }
+      catch (e) { return rhs; }
+      if (suffix === "") return strippedPrefix;
+      if (isMatrixValue(prefixValue) || isQuantityValue(prefixValue)) return rhs;
+      var expected;
+      try { expected = formatNumber(prefixValue); } catch (e) { return rhs; }
+      if (suffix !== expected) return rhs;
+      return strippedPrefix;
+    }
     // Shared by collectDefinitions()'s math-line case and its text-field
     // case below — parses ONE math expression's LaTeX for a variable or
     // function definition and writes it into vars/funcs (mutating them
@@ -2829,7 +2948,15 @@
         }
       }
       if (afterName.indexOf(":=") !== 0) return;
-      var rhs = afterName.slice(2);
+      // Strip a stale "=<result>" suffix (see stripStaleEvaluatedSuffix()'s
+      // own comment) BEFORE treating the rest as the RHS — this must
+      // happen before parseRangeDefinition() too, not just evaluateLatex(),
+      // since a range definition's own dangling trailing "=" (pressing "="
+      // on a range-variable line always leaves one — evaluateAndAppend()'s
+      // plain evaluateLatex() call can't evaluate "\ldots" syntax, so it
+      // always throws and leaves just the "=") would otherwise corrupt
+      // parseRangeDefinition()'s own slice of this same string too.
+      var rhs = stripStaleEvaluatedSuffix(afterName.slice(2), vars, funcs);
       try {
         var range = parseRangeDefinition(rhs, vars, funcs);
         vars[lhs.name] = range !== null ? range : evaluateLatex(rhs, vars, funcs);
@@ -3056,10 +3183,25 @@
         // in a hand-built "[s<-0, for i in r: s<-s+i, s]" program threw
         // "malformed assignment" before this fallback existed, since
         // parseProgramAssign() unconditionally requires a "\leftarrow".
+        // Only the program's own top-level LAST statement, when it
+        // isn't a function body, ever gets a result typed directly
+        // into its field by evaluateProgramAndAppend() (see the "="
+        // handling in the global keydown listener's "Program-block
+        // statement-field keys" section) — the same "types the
+        // computed result into the same field" pattern insertChar()'s
+        // own "=" branch uses for an ordinary math line, and the same
+        // staleness hazard: pressing "=" a SECOND time on that same
+        // field re-reads its own now-stale "expr=result" (or
+        // "name\leftarrow expr=result") latex here. A function-body
+        // program's fields can never go stale this way in the first
+        // place (that guard is unconditional, for every field, not
+        // just this one), but stripping unconditionally here is still
+        // correct and harmless for every other statement too — see
+        // stripStaleEvaluatedSuffix()'s own comment.
         var latex = statementFieldLatex(stmt, override);
         var parsed = parseProgramAssign(latex);
-        if (!parsed) return evaluateLatex(latex, vars, funcs);
-        var val = evaluateLatex(parsed.exprLatex, vars, funcs);
+        if (!parsed) return evaluateLatex(stripStaleEvaluatedSuffix(latex, vars, funcs), vars, funcs);
+        var val = evaluateLatex(stripStaleEvaluatedSuffix(parsed.exprLatex, vars, funcs), vars, funcs);
         vars[parsed.name] = val;
         return val;
       }
@@ -3925,6 +4067,15 @@
       }
       try {
         var defs = collectDefinitions(line);
+        // A SECOND (or later) "=" press on this same line re-reads its
+        // own now-stale latex (insertChar()'s "=" branch types the
+        // computed result directly into the field — see
+        // stripStaleEvaluatedSuffix()'s own comment) — without this,
+        // "x:=5" then "=" then "=" again would show "1" (a stray
+        // "5=5" misread as a comparison), not "5". A no-op for the
+        // ordinary, far more common first-press case (nothing to
+        // strip yet).
+        exprLatex = stripStaleEvaluatedSuffix(exprLatex, defs.vars, defs.funcs);
         var result = evaluateLatex(exprLatex, defs.vars, defs.funcs);
         if (isMatrixValue(result)) appendMatrixResult(line, result.rows);
         else if (isQuantityValue(result)) appendQuantityResult(line, result);
@@ -3966,6 +4117,9 @@
       try {
         var segIndex = line.segments.indexOf(seg);
         var defs = collectDefinitions(line, segIndex);
+        // Same repeated-"=" staleness fix as evaluateAndAppend() above
+        // — see its own comment and stripStaleEvaluatedSuffix()'s.
+        exprLatex = stripStaleEvaluatedSuffix(exprLatex, defs.vars, defs.funcs);
         var result = evaluateLatex(exprLatex, defs.vars, defs.funcs);
         if (isMatrixValue(result)) appendMatrixResultInline(seg, result.rows);
         else if (isQuantityValue(result)) appendQuantityResultInline(seg, result);

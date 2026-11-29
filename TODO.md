@@ -10,39 +10,15 @@ to re-derive decisions already made.
 
 Last updated: 2026-11-29. Physical units Phase 2 and the text-field
 line type shipped 2026-11-27; statistical functions Phase 1 AND Phase 2,
-then common-CAS-functions Phase 1 (`floor`/`ceil`/`round`/`mod`/`gcd`/
-`lcm`/`dot`/`cross`/`norm`/`identity`), all shipped 2026-11-29 — see
-`PROGRESS.md` for all of it. The statistics backlog item is now fully
-closed except its explicitly-out-of-scope items (never phased work to
-begin with). Common-CAS-functions Phase 2 (`rank`/`eigenvals`) remains
-queued below. One real correctness bug was found while verifying the
-text-field feature (pre-existing, unrelated to it) and is also queued.
+common-CAS-functions Phase 1 (`floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/
+`dot`/`cross`/`norm`/`identity`), and the pre-existing `=`-readback bug
+(found while verifying the text-field feature) are all shipped/fixed
+2026-11-29 — see `PROGRESS.md` for all of it. A new `debugger` subagent
+was also added this session (`.claude/agents/debugger.md`) for future
+bug/crash diagnosis, separate from `frontend`/`backend`'s feature work.
+Common-CAS-functions Phase 2 (`rank`/`eigenvals`) remains queued below.
 
 ## Open
-
-- **A variable's value reads back wrong if its defining line was ever
-  evaluated with `=` before being referenced** — pre-existing,
-  evaluator-core, independently confirmed by the manager against the
-  last-committed build (not introduced by this session's work).
-  Repro: line 1 `x:=5` then `=` (a normal sanity-check) makes the
-  field's own `.latex()` literally `x:=5=5`; line 2 `x+1=` then reads
-  `x` as `1`, giving `x+1=2` instead of the correct `x+1=6`. Root
-  cause: `collectDefinitionFromLatex()` hands the leftover `"5=5"` to
-  `evaluateLatex()`, whose top-level entry point
-  (`parseComparisonExpr()`, added for program blocks) parses it as a
-  comparison (`5=5` → true → `1`) rather than "5, plus a stray
-  trailing `=5`" left over from the earlier evaluation. Real and
-  everyday-reachable (define, sanity-check with `=`, then use later) —
-  does NOT trigger for a definition line that's never had its own `=`
-  pressed, which is likely why it's gone unnoticed this long. A
-  plausible fix direction: strip a trailing literal `"=<anything>"`
-  from a definition line's latex before treating the rest as its RHS
-  (mirroring the LHS `"name:="`-prefix stripping `insertChar()`'s own
-  `"="` handling already does, just for the tail instead) — needs its
-  own live-testing pass before landing, including checking program
-  blocks' `parseProgramAssign()` for the same latent issue. Full
-  repro/analysis in `.claude/agent-memory/frontend/
-  collectdefinitions-equals-bug.md`.
 
 - **Statistical functions — both phases shipped 2026-11-29 (see
   `PROGRESS.md`).** `mean`/`median`/`mode`/`min`/`max`/`range`/

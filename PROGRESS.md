@@ -1748,3 +1748,95 @@ below was verified by building (`bin/build`), running the backend tests
     numbers, symbolic limits/series, general polynomial root-finding,
     matching Maple's/Mathematica's full symbolic-simplification depth)
     remain in `TODO.md`, not started.
+- **Fixed: a variable's value read back wrong if its defining line was
+  ever evaluated with `=` before being referenced** (the pre-existing
+  bug found while verifying the text-field feature — full repro in
+  `TODO.md`'s own prior entry, now removed since this is fixed).
+  - **Why the "obvious" fix was wrong, and the fix that replaced it**:
+    stripping everything after a definition's first top-level `=`
+    would have silently broken a currently-correct case — the grammar
+    genuinely allows a comparison as a definition's RHS (`y:=3=4`,
+    giving `y=0`), since `evaluateLatex()`'s top-level entry point is
+    the same comparison parser used everywhere. The actual fix
+    (`stripStaleEvaluatedSuffix()`, next to `collectDefinitionFromLatex()`)
+    only strips a trailing `=X` when `X` is PROVABLY the auto-appended
+    result of evaluating what precedes it (exactly matches
+    `formatNumber()` of that value) — never on suspicion alone. This
+    correctly fixes the bug while leaving `y:=3=4` → `y=0` unchanged,
+    independently confirmed by the manager via direct field
+    construction (every real `=` keystroke triggers evaluation, so
+    this legitimate case can only be constructed by bypassing the
+    normal keydown path — confirmed `mathField.typedText(":=3=4")`
+    after `y` produces exactly `"y:=3=4"`, and a later `y=` still gives
+    `0`, not `3`).
+  - **Found live, not anticipated at design time**: the manager's
+    original design (a single strip-and-check pass) handles exactly one
+    stale `"=<result>"` pair but breaks on a SECOND cascaded one
+    (pressing `=` twice: `"5=5=5"` — splitting at the last `=` leaves
+    an unstripped `"5=5"` prefix, which misreads as its own comparison).
+    Fixed by recursing into the prefix FIRST (fully resolving its own
+    staleness) before validating it — confirmed live up to 4 cascaded
+    `=` presses on the same line, both for that line's own repeated
+    display and for a later line referencing it.
+  - **A second, related manifestation found during live-testing** (not
+    in the original bug report): a RANGE/matrix/quantity-valued
+    definition's `=` press leaves a bare DANGLING trailing `=` (its
+    computed value lives in a separate DOM widget, never baked into the
+    field's own latex) — re-parsing that later threw an error instead
+    of silently giving a wrong number, but was the same root cause.
+    Fixed by the same helper: an empty suffix after the last top-level
+    `=` is unambiguous (no legitimate syntax has an empty comparison
+    RHS) and always strips. Needed its own small deviation from the
+    original design — a new `evaluateDefinitionRhs()` helper that tries
+    `parseRangeDefinition()` before falling back to plain
+    `evaluateLatex()`, since a bare `evaluateLatex()` call can't parse
+    a range's own `\ldots` syntax at all and would always reject the
+    validation step for that case.
+  - **Program blocks**: a function-body program can never go stale this
+    way at all (a pre-existing, unconditional guard already blocks `=`
+    on every field inside one). A bare (non-function) program's own
+    last statement CAN go stale on a repeated `=` press of itself
+    (confirmed live) — fixed in `runStatement()`'s `"assign"` case,
+    both the bare-expression and named-assignment branches.
+  - **One more case fixed beyond the original ask**: the SAME staleness
+    also made a line's own REPEATED `=` press show the wrong value for
+    *itself* (`evaluateAndAppend()`/`evaluateAndAppendInline()` never
+    went through `collectDefinitionFromLatex()` at all — they
+    re-evaluate the line's own expression directly). Fixed with the
+    same helper at both call sites; a no-op on the ordinary first press.
+  - **One deliberate, accepted gap, not silently papered over**:
+    `y:=3=3` typed directly (an intentional, self-referential,
+    always-true tautological comparison) is misread as `y=3` instead of
+    `y=1`, because the self-verification coincidentally matches when
+    both sides of a hand-typed comparison happen to be numerically
+    identical. Accepted: nobody meaningfully writes a pointless
+    self-comparison like this, and the alternative (a much narrower fix
+    that misses the overwhelmingly common real bug) is strictly worse.
+  - Verified independently by the manager, not just trusting the
+    delegated report: read the full diff directly (confirmed the
+    recursive-strip logic and the bracket-depth-tracking helper by
+    hand-tracing `"5=5=5"` and `"3=4"` through it), confirmed `bin/test`
+    still 7/7 and the extracted script still `node --check`-clean, then
+    live-verified via `claude-in-chrome`: `x:=5` cascaded 3 extra `=`
+    presses (`x:=5=5=5=5`), a later `x+1=` correctly gives `6`; and the
+    `y:=3=4` legitimate-comparison case, constructed via direct field
+    manipulation to bypass the real-keystroke `=`-interception, still
+    correctly gives `y=0` afterward.
+  - This was the `frontend` subagent's last task before the new
+    `debugger` subagent (see below) existed — a future bug of this
+    shape routes there instead.
+- **Added a `debugger` subagent** (`.claude/agents/debugger.md`),
+  project tooling rather than a notebook feature. `frontend`/`backend`
+  each own one domain and build new things in it; a bug's root cause
+  isn't known in advance (it could live in either `src/notebook.html`
+  or the native Qt/QML shell), and diagnosing it is itself specialist
+  work the manager shouldn't pre-resolve before delegating, unlike a
+  feature's product decisions. `debugger` does the full reproduce →
+  diagnose → fix → verify cycle across both domains, equipped with
+  `livesheet-live-verify`/`livesheet-extend-evaluator`/
+  `livesheet-add-ui-feature`/`livesheet-backend-gotchas`/
+  `diagnose-crash`, and is explicitly instructed on the discipline that
+  mattered most in the `=`-readback bug above: before landing an
+  "obvious" fix, check whether it silently breaks some other currently-
+  correct adjacent case. `CLAUDE.md`'s routing rules and lessons-learned
+  ritual were updated to include it alongside `frontend`/`backend`.
