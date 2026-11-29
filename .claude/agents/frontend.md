@@ -716,3 +716,102 @@ the ones below already were.
      `displayUnit`/a table's own keys get rendered as plain text, not
      just where they get matched, before trusting a new non-ASCII-
      named entry "just works" through existing generic code.
+- **2026-11-27** — Built text-field lines (TODO.md's text-fields item):
+  plain prose with any number of live, embedded MathQuill fields
+  interspersed in it. `line.segments` is a flat ordered array of
+  `{type:"text", el}` (a small contenteditable span, its own
+  `wireTextSegmentKeydown()`) and `{type:"math", el, field}` (a
+  MathQuill field wrapped in a `.text-math-field` container span) — the
+  same "discrete focusable sub-elements chained together" shape
+  matrix-cell/program-field already established, just with two kinds
+  of segment and no enforced alternation between them (two math
+  regions CAN sit directly adjacent, see `insertMathRegionAfterSegment()`).
+  `"` is the fresh-pending-line trigger (an unmodified character, so it
+  goes through the ordinary buffered-replay path, same as `[`/`{`/`@` —
+  no fresh-pending-line timing gap to work around here at all, unlike
+  Greek letters/the integral trigger, precisely BECAUSE the line-type
+  trigger itself isn't a modifier combo; `Ctrl+Shift+M` only ever fires
+  once a text-field line already exists). Several non-obvious findings:
+  1. **Adding `.text-math-field` to `resolveMathField()`'s own
+     resolution chain (alongside the existing `.program-field`/
+     `.matrix-cell` cases) is what makes Greek letters, the integral
+     trigger, AND inline code-completion all work inside an embedded
+     region for free** — confirmed live (real `Ctrl+P` inside an
+     embedded region correctly inserted `\pi`) with zero changes to any
+     of those three features' own code. This is the exact same
+     "dispatcher needs a case for every kind" lesson, just paying off
+     in the other direction this time — one addition to a shared
+     resolver, not three separate per-feature changes.
+  2. **`collectDefinitions(line)` got a second, optional parameter**
+     (`uptoSegmentIndex`) rather than a parallel function, specifically
+     so a `:=` typed into an EARLIER embedded region of the SAME text
+     line is visible to a LATER region of that same line (decision #6
+     of this feature's spec) — the existing "lines strictly before
+     `line`" loop is completely untouched; the new parameter only ever
+     adds a second pass over `line`'s OWN segments, up to the given
+     index, and only when `line.type === "text"`. Every pre-existing
+     caller (`evaluateAndAppend`, `renderGraph`, ...) never passes it,
+     so this is a zero-regression-risk addition, not a rewrite — the
+     same reasoning this file's own `livesheet-extend-evaluator` skill
+     already documents for "a new top-level grammar entry point."
+  3. **Found a genuine, PRE-EXISTING correctness bug in
+     `collectDefinitions`/`evaluateLatex`, unrelated to this feature,
+     while live-testing decision #6** — not introduced by anything
+     here (confirmed by reproducing it on an ordinary, pre-existing
+     top-level math line with zero text-field involvement at all).
+     Once a math line has been evaluated with "=" (e.g. `x:=5` → `=` →
+     the field's own `.latex()` is now literally `"x:=5=5"`, since
+     `insertChar()`'s `"="` branch types the result INTO the same
+     field), a LATER line referencing that variable reads back the
+     WRONG value: `collectDefinitionFromLatex()` strips the `"x:="`
+     prefix and evaluates the remaining `"5=5"` as the definition's
+     RHS — but `evaluateLatex()`'s top-level entry point is
+     `parseComparisonExpr()` (added for program blocks' condition
+     fields, 2026-11-25), so `"5=5"` parses as a COMPARISON, not two
+     numbers with a stray `=`, and evaluates to `1` (true), not `5`.
+     Confirmed live: `x:=5` → `=` → `x:=5=5`, then a second line
+     `x+1` → `=` gives `x+1=2` (using `x=1`), not the correct `6`. This
+     is a real, reachable bug in ordinary day-to-day use (define a
+     variable, press `=` to sanity-check it, then use it later) — NOT
+     fixed here (out of scope for the text-fields task, and the exact
+     worked example in this feature's own spec happens not to trigger
+     it, since it never presses `=` on `r` before referencing it in a
+     later region). Flagged to the manager as a standalone, pre-existing
+     evaluator bug worth a dedicated fix (likely: strip a trailing
+     literal `"=<result>"` the field's own `"="` branch appended, before
+     treating the rest as the RHS, the same way the LHS `"name:="`
+     prefix is already stripped) — see the project memory for this
+     feature for the exact repro steps.
+  4. **Backspace at a math region's edge steps INTO it first; only an
+     already-EMPTY field's Backspace (MathQuill's own `deleteOutOf`,
+     which only ever fires once nothing is left to delete) removes the
+     whole region** — a deliberate choice, not the accident of whatever
+     naive deletion would do: it mirrors this app's existing
+     `moveOutOf` convention (a field's edge steps you INTO the adjacent
+     thing, it never eats it), and means removing a region the user put
+     real content into always takes a visible "clear it, then delete
+     it" two-step, never a surprise single-Backspace vanish. Confirmed
+     live in two separate steps (first Backspace focuses the field
+     without touching `line.segments.length`; a direct call to
+     `onTextMathDeleteOutOf` — simulating MathQuill's own real call on
+     an empty field — then removes it and correctly re-merges the two
+     now-adjacent text segments, landing the caret exactly at the merge
+     offset).
+  5. **A real `Enter` keystroke inside an embedded MathQuill field
+     could NOT be simulated with a JS-constructed `KeyboardEvent`**,
+     confirming yet again the dated finding from the program-blocks
+     session (MathQuill's internal listener reads legacy
+     `e.which`/`e.keyCode`, which are getter-only on a real
+     `KeyboardEvent` instance and silently ignored from the constructor
+     dict) — a synthetic dispatch left `lines.length` completely
+     unchanged. Unlike that session, this one had `claude-in-chrome`
+     available, so the fix was simpler than standing up a raw CDP
+     `Input.dispatchKeyEvent` call by hand: the `computer` tool's own
+     `key` action drives real OS-level key events, which MathQuill's
+     listener sees correctly — confirmed Enter inside an embedded field
+     correctly finishes the whole text-field line and creates/focuses
+     a new pending line below. When `claude-in-chrome` is connected,
+     prefer its `computer` tool for this one specific gotcha (real
+     Enter) over hand-rolling CDP `Input.dispatchKeyEvent` — simpler
+     and already proven to work, falling back to raw CDP only when
+     `claude-in-chrome` itself isn't connected.

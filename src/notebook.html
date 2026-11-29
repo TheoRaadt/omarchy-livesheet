@@ -259,6 +259,49 @@
     stroke-width: 1;
     stroke-opacity: 0.55;
   }
+  /* A text-field line (Mathcad's text-region convention — see
+     convertToText()) is plain prose with any number of live, embedded
+     MathQuill fields interspersed in it. Modeled as a flex-wrap row of
+     independently-focusable segments (see line.segments) rather than
+     one big contenteditable region, exactly so a math region can be a
+     REAL MathQuill field sitting inline in the flow rather than
+     something simulated inside one shared editable area — the same
+     "discrete focusable sub-elements chained together" shape the
+     matrix-cell/program-field features already established, just with
+     two different kinds of segment instead of one. flex-wrap lets long
+     prose wrap across multiple screen lines the way a paragraph should,
+     while still being exactly ONE notebook line/one entry in `lines`. */
+  .line.text-line {
+    font-size: 1.3em;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    line-height: 1.6;
+  }
+  /* One plain-prose segment — its own small contenteditable region (see
+     createTextSegmentEl()), not a MathQuill field. "white-space:
+     pre-wrap" keeps a run of spaces the user actually typed instead of
+     the browser collapsing them, matching ordinary prose-editing
+     expectations; "display: inline-block" (rather than true "inline")
+     is since an EMPTY segment (e.g. the text right after a freshly-
+     inserted math region) still needs a non-zero box to be focusable/
+     clickable at all. */
+  .text-segment {
+    display: inline-block;
+    white-space: pre-wrap;
+    outline: none;
+    min-width: 2px;
+  }
+  /* An embedded math region's own MathQuill field container (see
+     createTextMathField()) — sits inline in the prose flow between two
+     text segments (or, after Ctrl+Shift+M inside another math region,
+     directly beside another one), with a little breathing room on
+     each side so it doesn't visually run into the surrounding prose. */
+  .text-math-field {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 0 3px;
+  }
   /* MathQuill's own field chrome (border/shadow, defaults to a light
      theme) is replaced here to blend into the current background/ink,
      dark or paper. */
@@ -409,6 +452,7 @@
         <tr><td><code>[</code></td><td>Matrix</td></tr>
         <tr><td><code>@</code></td><td>X-Y graph (auto-detects a 3D surface)</td></tr>
         <tr><td><code>{</code></td><td>Program block</td></tr>
+        <tr><td><code>"</code></td><td>Text field (plain prose, with live embedded math regions)</td></tr>
       </table>
 
       <h3>Math fields</h3>
@@ -481,6 +525,15 @@
         <tr><td><em>(any of the above)</em></td><td>Any loop/<code>if</code> can nest inside another's body, to any depth</td></tr>
         <tr><td><code>Enter</code></td><td>Add another statement in the current sequence</td></tr>
         <tr><td><code>Backspace</code></td><td>Removes an empty statement (or an untouched, just-inserted loop/<code>if</code>)</td></tr>
+      </table>
+
+      <h3>Text fields</h3>
+      <table>
+        <tr><td><code>"</code></td><td>Start a text field; type plain prose directly into it</td></tr>
+        <tr><td><code>Ctrl+Shift+M</code></td><td>Insert a live math field at the cursor — supports <code>:=</code>, function definitions, and <code>=</code> just like an ordinary math line</td></tr>
+        <tr><td><code>Tab</code> / <code>Shift+Tab</code> / arrows</td><td>Move between text and math regions; step out to the line before/after at the outer edge</td></tr>
+        <tr><td><code>Backspace</code></td><td>At a math region's edge, steps into it first — a second Backspace (once it's empty) removes it</td></tr>
+        <tr><td><code>Enter</code></td><td>Finish the text field, start a new line below it</td></tr>
       </table>
 
       <h3>Greek letters — lowercase (<code>Ctrl+&lt;letter&gt;</code>)</h3>
@@ -600,6 +653,12 @@
         if (pfList.length === 0) return;
         var pfEntry = toEnd ? pfList[pfList.length - 1] : pfList[0];
         programFieldFor(pfEntry.stmt, pfEntry.role).focus();
+      }
+      // A text-field line (TODO.md's text-fields item): focus its first
+      // segment when arriving from above, last when arriving from below
+      // — same convention as every other multi-field line type above.
+      else if (line.type === "text") {
+        focusTextSegment(line.segments[toEnd ? line.segments.length - 1 : 0], toEnd);
       }
       else if (toEnd) placeCaretAtEnd(line.el);
       else line.el.focus();
@@ -2221,7 +2280,71 @@
       if (name === null) return null;
       return { name: name, rest: latex.slice(name.length) };
     }
-    function collectDefinitions(line) {
+    // Shared by collectDefinitions()'s math-line case and its text-field
+    // case below — parses ONE math expression's LaTeX for a variable or
+    // function definition and writes it into vars/funcs (mutating them
+    // in place, same convention the inline loop this was extracted from
+    // already used), or does nothing at all if it isn't a definition
+    // (a bare expression meant to be read, not bound — e.g. the
+    // "A := 5" in "... which gives $A$ when evaluated." is a reference,
+    // not a redefinition). Extracted verbatim from collectDefinitions()'s
+    // own inline per-line logic (2026-11-27, the text-field feature) so
+    // an embedded math region can reuse the exact same parsing a whole
+    // math line already gets, instead of a second hand-written copy of
+    // it that could drift out of sync.
+    function collectDefinitionFromLatex(latex, vars, funcs) {
+      var lhs = parseDefinitionLHS(latex);
+      if (!lhs) return;
+      var afterName = lhs.rest;
+      // A function definition: the name is immediately followed by a
+      // parenthesized, comma-separated list of one-or-more identifier
+      // tokens, then ":=". Anything that doesn't fit this shape exactly
+      // (no "(" at all, a malformed parameter list, no matching close,
+      // or no ":=" right after it) just falls through to the plain-
+      // variable check below, the same as the old regex failing to
+      // match and moving on.
+      var usesLeft = afterName.indexOf("\\left(") === 0;
+      if (usesLeft || afterName[0] === "(") {
+        var afterParen = afterName.slice(usesLeft ? 6 : 1);
+        var params = [], ok = true;
+        for (;;) {
+          var p = matchIdentifierAt(afterParen, 0);
+          if (p === null) { ok = false; break; }
+          params.push(p);
+          afterParen = afterParen.slice(p.length);
+          if (afterParen[0] === ",") { afterParen = afterParen.slice(1); continue; }
+          break;
+        }
+        var closeLit = usesLeft ? "\\right)" : ")";
+        if (ok && afterParen.indexOf(closeLit) === 0) {
+          var afterClose = afterParen.slice(closeLit.length);
+          if (afterClose.indexOf(":=") === 0) {
+            funcs[lhs.name] = { params: params, body: afterClose.slice(2) };
+            return;
+          }
+        }
+      }
+      if (afterName.indexOf(":=") !== 0) return;
+      var rhs = afterName.slice(2);
+      try {
+        var range = parseRangeDefinition(rhs, vars, funcs);
+        vars[lhs.name] = range !== null ? range : evaluateLatex(rhs, vars, funcs);
+      } catch (e) { /* skip bad/circular defs */ }
+    }
+    // Runs collectDefinitionFromLatex() over a text-field line's own
+    // segments, in left-to-right document order, skipping plain prose
+    // segments (only a "math" segment can define anything). `limit`,
+    // when given, stops before that index instead of scanning the
+    // whole list — used only by collectDefinitions()'s own
+    // `uptoSegmentIndex` handling below, to collect "everything visible
+    // to segment N" rather than "everything in this whole line."
+    function collectDefinitionsFromTextSegments(segments, vars, funcs, limit) {
+      var n = limit === undefined ? segments.length : limit;
+      for (var i = 0; i < n; i++) {
+        if (segments[i].type === "math") collectDefinitionFromLatex(segments[i].field.latex(), vars, funcs);
+      }
+    }
+    function collectDefinitions(line, uptoSegmentIndex) {
       // Seeded with the built-in constants *before* the per-line scan
       // below runs, so an earlier "e:=5" or "\pi:=1" definition line
       // overwrites the default right here, in this same object — the
@@ -2275,45 +2398,29 @@
           funcs[l.fnName] = { params: l.fnParams, program: l };
           continue;
         }
+        // A text-field line (TODO.md's text-fields item, 2026-11-27):
+        // each of its embedded math regions (line.segments, in left-
+        // to-right document order) is a definition source exactly like
+        // a whole math line's own LaTeX — see
+        // collectDefinitionsFromTextSegments()/collectDefinitionFromLatex()
+        // below for the shared logic this reuses rather than
+        // duplicating. A plain prose segment contributes nothing.
+        if (l.type === "text") { collectDefinitionsFromTextSegments(l.segments, vars, funcs); continue; }
         if (l.type !== "math") continue;
-        var latex = l.mathField.latex();
-        var lhs = parseDefinitionLHS(latex);
-        if (!lhs) continue;
-        var afterName = lhs.rest;
-        // A function definition: the name is immediately followed by a
-        // parenthesized, comma-separated list of one-or-more identifier
-        // tokens, then ":=". Anything that doesn't fit this shape exactly
-        // (no "(" at all, a malformed parameter list, no matching close,
-        // or no ":=" right after it) just falls through to the plain-
-        // variable check below, the same as the old regex failing to
-        // match and moving on.
-        var usesLeft = afterName.indexOf("\\left(") === 0;
-        if (usesLeft || afterName[0] === "(") {
-          var afterParen = afterName.slice(usesLeft ? 6 : 1);
-          var params = [], ok = true;
-          for (;;) {
-            var p = matchIdentifierAt(afterParen, 0);
-            if (p === null) { ok = false; break; }
-            params.push(p);
-            afterParen = afterParen.slice(p.length);
-            if (afterParen[0] === ",") { afterParen = afterParen.slice(1); continue; }
-            break;
-          }
-          var closeLit = usesLeft ? "\\right)" : ")";
-          if (ok && afterParen.indexOf(closeLit) === 0) {
-            var afterClose = afterParen.slice(closeLit.length);
-            if (afterClose.indexOf(":=") === 0) {
-              funcs[lhs.name] = { params: params, body: afterClose.slice(2) };
-              continue;
-            }
-          }
-        }
-        if (afterName.indexOf(":=") !== 0) continue;
-        var rhs = afterName.slice(2);
-        try {
-          var range = parseRangeDefinition(rhs, vars, funcs);
-          vars[lhs.name] = range !== null ? range : evaluateLatex(rhs, vars, funcs);
-        } catch (e) { /* skip bad/circular defs */ }
+        collectDefinitionFromLatex(l.mathField.latex(), vars, funcs);
+      }
+      // `uptoSegmentIndex`, when given, is ONLY ever passed for `line`
+      // itself being a text-field line (see evaluateAndAppendInline()'s
+      // own call) — it extends the scan above (which, by design, never
+      // includes `line` itself, only lines strictly before it) to also
+      // cover THIS line's own earlier embedded regions (segments
+      // [0, uptoSegmentIndex)), so a later region in the SAME text line
+      // sees a "x:=..." typed into an earlier region of it, the same
+      // way it would see one from an earlier separate math line. Every
+      // other caller (evaluateAndAppend, renderGraph, ...) never passes
+      // this, so their behavior is completely unchanged.
+      if (uptoSegmentIndex !== undefined && line.type === "text") {
+        collectDefinitionsFromTextSegments(line.segments, vars, funcs, uptoSegmentIndex);
       }
       return { vars: vars, funcs: funcs };
     }
@@ -3250,12 +3357,34 @@
     // integral-phase delegation can call this exact same function for
     // its own antiderivative result instead of rebuilding a second
     // result-display mechanism.
-    function appendFormulaResult(line, latex) {
+    // Builds the widget itself without placing it anywhere — split out
+    // (2026-11-27, the text-field feature) so an embedded math region
+    // inside a text-field line can append the exact same widget right
+    // after ITS OWN field instead of at the end of the whole line (see
+    // appendFormulaResultInline() below), without duplicating the
+    // widget-construction logic itself.
+    function buildFormulaResultEl(latex) {
       var wrap = document.createElement("span");
       wrap.className = "result-formula";
-      line.el.appendChild(wrap);
       MQ.StaticMath(wrap).latex(latex);
+      return wrap;
+    }
+    function appendFormulaResult(line, latex) {
+      var wrap = buildFormulaResultEl(latex);
+      line.el.appendChild(wrap);
       line.resultFormulaEl = wrap;
+    }
+    // Text-field counterpart of appendFormulaResult() above: the result
+    // widget is inserted as the DOM sibling right after THIS segment's
+    // own math field (seg.el), not appended to the end of the whole
+    // text line (which, unlike an ordinary math line, can have more
+    // text/regions after this one) — and tracked on the segment object
+    // (seg.resultEl), not the line, so each region's own "edit" handler
+    // only ever clears its OWN stale result (see createTextMathField()).
+    function appendFormulaResultInline(seg, latex) {
+      var wrap = buildFormulaResultEl(latex);
+      seg.el.after(wrap);
+      seg.resultEl = wrap;
     }
 
     // Evaluates everything on the line BEFORE the "=" the user just typed
@@ -3299,6 +3428,47 @@
       } catch (e) { /* leave just the "=" */ }
     }
 
+    // Text-field counterpart of evaluateAndAppend() above (the
+    // text-field feature, 2026-11-27) — identical three-way dispatch
+    // (derivative/integral trigger, then an ordinary numeric/matrix/
+    // quantity result), the only two differences being (a) the result
+    // widget is attached right after THIS segment's own field via the
+    // *Inline variants above, never at the end of the whole line, and
+    // (b) collectDefinitions() is called with `segIndex` so a `:=` in
+    // an EARLIER embedded region of this same text line (one this
+    // region's own position comes after, in reading order) is visible
+    // here too — see collectDefinitions()'s own comment on its second
+    // argument for why that's correct and not just "the whole line's
+    // defs, prematurely."
+    function evaluateAndAppendInline(line, seg, exprLatex) {
+      var deriv = matchDerivativeTrigger(exprLatex);
+      if (deriv) {
+        try {
+          var tree = parseLatexToTree(deriv.exprLatex);
+          var dtree = simplifyTree(differentiate(tree, deriv.varName));
+          appendFormulaResultInline(seg, treeToLatex(dtree));
+        } catch (e) { /* leave just the "=" , same as a numeric failure */ }
+        return;
+      }
+      var integ = matchIntegralTrigger(exprLatex);
+      if (integ) {
+        try {
+          var itree = parseLatexToTree(integ.exprLatex);
+          var rtree = simplifyTree(integrate(itree, integ.varName));
+          appendFormulaResultInline(seg, treeToLatex(rtree));
+        } catch (e) { /* leave just the "=" , same as a numeric/derivative failure */ }
+        return;
+      }
+      try {
+        var segIndex = line.segments.indexOf(seg);
+        var defs = collectDefinitions(line, segIndex);
+        var result = evaluateLatex(exprLatex, defs.vars, defs.funcs);
+        if (isMatrixValue(result)) appendMatrixResultInline(seg, result.rows);
+        else if (isQuantityValue(result)) appendQuantityResultInline(seg, result);
+        else seg.field.typedText(formatNumber(result));
+      } catch (e) { /* leave just the "=" */ }
+    }
+
     // Renders a matrix-valued "=" result (transpose(A), A^T, A^-1, ...)
     // as an actual typeset matrix, appended as a sibling of the line's
     // own MathQuill field rather than typed into it.
@@ -3322,7 +3492,12 @@
     // al.), just built here as a small read-only widget instead of a
     // whole line, with each cell rendered via MQ.StaticMath (display-
     // only MathQuill, never focusable/editable) instead of MQ.MathField.
-    function appendMatrixResult(line, rows) {
+    // See buildFormulaResultEl()'s own comment for why this is split
+    // out from the "where does it get attached" half below (the
+    // text-field feature, 2026-11-27, needs to attach the identical
+    // widget after a specific inline math region instead of at the end
+    // of the whole line).
+    function buildMatrixResultEl(rows) {
       var wrap = document.createElement("span");
       wrap.className = "result-matrix";
       var leftBracket = document.createElement("span");
@@ -3346,8 +3521,19 @@
       wrap.appendChild(leftBracket);
       wrap.appendChild(grid);
       wrap.appendChild(rightBracket);
+      return wrap;
+    }
+    function appendMatrixResult(line, rows) {
+      var wrap = buildMatrixResultEl(rows);
       line.el.appendChild(wrap);
       line.resultMatrixEl = wrap;
+    }
+    // Text-field counterpart — see appendFormulaResultInline()'s own
+    // comment, same pattern.
+    function appendMatrixResultInline(seg, rows) {
+      var wrap = buildMatrixResultEl(rows);
+      seg.el.after(wrap);
+      seg.resultEl = wrap;
     }
 
     // Renders a quantity-valued "=" result (5kg, 2kg*9.8(m/s^2), ...) as
@@ -3371,7 +3557,9 @@
     //   3. Otherwise, an auto-generated compound label straight from
     //      dims (dimsLabel()) — e.g. "m/s" for 10m/2s, which matches no
     //      named unit at all.
-    function appendQuantityResult(line, quantity) {
+    // See buildFormulaResultEl()'s own comment for why this is split
+    // out from the "where does it get attached" half below.
+    function buildQuantityResultEl(quantity) {
       var label, displayValue;
       if (quantity.displayUnit && UNIT_SEED_VALUES.hasOwnProperty(quantity.displayUnit)) {
         label = quantity.displayUnit;
@@ -3415,8 +3603,19 @@
       unitEl.textContent = UNIT_LABEL_DISPLAY[label] || label;
       wrap.appendChild(numEl);
       wrap.appendChild(unitEl);
+      return wrap;
+    }
+    function appendQuantityResult(line, quantity) {
+      var wrap = buildQuantityResultEl(quantity);
       line.el.appendChild(wrap);
       line.resultQuantityEl = wrap;
+    }
+    // Text-field counterpart — see appendFormulaResultInline()'s own
+    // comment, same pattern.
+    function appendQuantityResultInline(seg, quantity) {
+      var wrap = buildQuantityResultEl(quantity);
+      seg.el.after(wrap);
+      seg.resultEl = wrap;
     }
 
     // The single place that types one character into a math line's field,
@@ -4783,6 +4982,14 @@
           convertToGraph(line);
           return;
         }
+        // Mathcad's own text-region convention: a line of plain prose
+        // with any number of live, embedded math fields in it (see
+        // convertToText() below) — the text-field feature, 2026-11-27.
+        if (text === "\"") {
+          line.el.textContent = "";
+          convertToText(line);
+          return;
+        }
         // "#", "##", or "###" alone might still be building up to "# ",
         // "## ", or "### " (a heading marker), so wait for more input
         // rather than treating a bare "#" as the start of a math
@@ -4820,6 +5027,373 @@
       var line = { el: el, type: "pending", mathField: null };
       el._line = line;
       lines.push(line);
+      wireLineKeydown(line);
+      wirePendingInput(line);
+      return line;
+    }
+
+    // --- Text-field lines: plain prose with any number of live, embedded
+    // MathQuill fields in it (TODO.md's text-fields item, 2026-11-27 —
+    // Mathcad's own text-region convention). `line.segments` is the
+    // ordered content model: a flat array of {type:"text", el} (a small
+    // contenteditable span) and {type:"math", el, field} (a MathQuill
+    // field, wrapped in its own small container span so there's a DOM
+    // hook for resolveMathField()/the global keydown listener to find
+    // it by, the same role cellEl/containerEl play for a matrix
+    // cell/program field). Navigation (Tab/Shift+Tab/arrow keys at a
+    // segment's edge) walks this array in order, stepping out to the
+    // notebook line above/below at either end — the same "discrete
+    // focusable sub-elements chained together" shape the matrix-cell/
+    // program-field features already established, just with two kinds
+    // of segment instead of one, and no enforced alternation between
+    // them (two math regions can sit directly adjacent with no text in
+    // between, if that's what gets typed — nothing here requires
+    // alternating types).
+    //
+    // INVARIANT segments[0] is always a "text" segment, never "math" —
+    // convertToText() seeds exactly one (possibly empty) text segment,
+    // and every later structural change preserves this: inserting a
+    // math region always keeps a (possibly empty) text segment in
+    // front of it (see insertMathRegionInTextSegment()), and deleting
+    // one never removes a text segment outright, only merges it into
+    // its neighbor (see onTextMathDeleteOutOf()). This is what makes
+    // "the whole line is empty" exactly equivalent to "segments.length
+    // === 1 && segments[0] is an empty text segment" (isTextLineEmpty()
+    // below) — the same thing a 1x1 empty matrix / single untouched
+    // program statement already means for THEIR respective line types.
+    //
+    // BACKSPACE AT A MATH REGION'S BOUNDARY — a deliberate choice, not
+    // an accident of whatever naive deletion does: backspacing OUT OF
+    // an embedded field (MathQuill's own deleteOutOf, which only ever
+    // fires once that field is already empty — same convention every
+    // other field in this app already follows, see onDeleteOutOf()'s
+    // own header comment) removes the whole region. But backspacing
+    // FROM THE START OF THE TEXT RIGHT AFTER one (caret at offset 0 of
+    // a text segment, with a math region immediately before it) does
+    // NOT delete that region — it steps INTO it instead (focuses it,
+    // caret at its end), mirroring this app's existing moveOutOf
+    // convention everywhere else (a field's edge steps you to the
+    // adjacent thing, it doesn't eat it). A second Backspace from
+    // inside that now-focused field then either deletes its trailing
+    // content (if it has any) or, once it's truly empty, triggers the
+    // deleteOutOf case above. This means removing a math region the
+    // user has typed something into always takes a deliberate, visible
+    // "clear it first" step rather than vanishing on a single
+    // Backspace the instant the cursor merely touches its edge.
+    function placeCaretAtStart(el) {
+      el.focus();
+      var range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(true);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    // Places the caret at an exact character offset within a segment's
+    // own text (used only by the math-region-deletion merge below, to
+    // land exactly at the merge point rather than at either end) —
+    // placeCaretAtStart()/placeCaretAtEnd() above cover every other
+    // case (the ends), where selectNodeContents()+collapse() is simpler
+    // and robust regardless of the element's internal node structure.
+    function placeCaretAtOffset(el, offset) {
+      el.focus();
+      var sel = window.getSelection();
+      var range = document.createRange();
+      var textNode = el.firstChild;
+      if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+        var pos = Math.max(0, Math.min(offset, textNode.length));
+        range.setStart(textNode, pos);
+        range.setEnd(textNode, pos);
+      } else {
+        range.selectNodeContents(el);
+        range.collapse(offset === 0);
+      }
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    // The caret's offset within `el`'s own text content (robust to
+    // however many child nodes it has), or null if the current
+    // selection isn't actually inside it at all — standard
+    // clone-a-range-and-measure-its-text-length technique, needed
+    // because a contenteditable span's own selection API only reports
+    // an offset relative to whichever individual child node the caret
+    // happens to be in, not the element's full text.
+    function caretOffsetIn(el) {
+      var sel = window.getSelection();
+      if (!sel.rangeCount) return null;
+      var range = sel.getRangeAt(0);
+      if (!el.contains(range.startContainer)) return null;
+      var pre = range.cloneRange();
+      pre.selectNodeContents(el);
+      pre.setEnd(range.startContainer, range.startOffset);
+      return pre.toString().length;
+    }
+    // Focuses one segment — `toEnd` follows the same convention
+    // focusLine()/focusCell() already use (land at the segment's last
+    // position when arriving from the right/below, first position when
+    // arriving from the left/above).
+    function focusTextSegment(seg, toEnd) {
+      if (seg.type === "math") {
+        seg.field.focus();
+        if (toEnd) seg.field.moveToRightEnd(); else seg.field.moveToLeftEnd();
+      } else if (toEnd) {
+        placeCaretAtEnd(seg.el);
+      } else {
+        placeCaretAtStart(seg.el);
+      }
+    }
+    // Stepping out of the text line forward never dead-ends (a new line
+    // is created if there isn't one yet, same as exitMatrixForward());
+    // backward only moves to a line that already exists.
+    function exitTextLineForward(line) {
+      focusLine(lines[indexOf(line) + 1] || insertLineAfter(line));
+    }
+    function exitTextLineBackward(line) {
+      var prev = lines[indexOf(line) - 1];
+      if (prev) focusLine(prev, true);
+    }
+    // True only for the exact minimal/untouched state — see this
+    // section's header comment on why this is the right definition of
+    // "empty" for a text-field line (mirrors a 1x1 empty matrix / a
+    // single untouched program statement meaning the same thing for
+    // their own line types).
+    function isTextLineEmpty(line) {
+      return line.segments.length === 1 && line.segments[0].type === "text" &&
+        line.segments[0].el.textContent === "";
+    }
+    // Builds one plain-prose segment's own small contenteditable region
+    // and wires its keydown handling — does NOT place it in the DOM;
+    // every caller positions the returned element itself (append for
+    // the line's very first segment, .after() an existing sibling for
+    // every later insertion/split).
+    function createTextSegmentEl(line, seg, text) {
+      var el = document.createElement("span");
+      el.className = "text-segment";
+      el.contentEditable = "true";
+      el.spellcheck = false;
+      el.textContent = text || "";
+      el._line = line;
+      el._textSeg = seg;
+      seg.type = "text";
+      seg.el = el;
+      wireTextSegmentKeydown(line, seg);
+      return el;
+    }
+    // Enter/Tab/Backspace/arrow-key handling for one plain-prose
+    // segment — the text-field analogue of wireLineKeydown() (also a
+    // plain contenteditable element, not a MathQuill field, so this
+    // goes through its own "keydown" listener rather than MathQuill's
+    // `handlers` option the way createTextMathField() below does).
+    function wireTextSegmentKeydown(line, seg) {
+      seg.el.addEventListener("keydown", function (e) {
+        // Enter always finishes the WHOLE line (this is a single-line
+        // construct, never a multi-paragraph block — see this
+        // feature's own scope note) and moves to a new line below,
+        // regardless of which segment or caret position it's pressed
+        // at, same as every other line type's own Enter.
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onEnter(line);
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          var idx = line.segments.indexOf(seg);
+          if (!e.shiftKey) {
+            if (idx < line.segments.length - 1) focusTextSegment(line.segments[idx + 1], false);
+            else exitTextLineForward(line);
+          } else {
+            if (idx > 0) focusTextSegment(line.segments[idx - 1], true);
+            else exitTextLineBackward(line);
+          }
+          return;
+        }
+        var offset = caretOffsetIn(seg.el);
+        var len = seg.el.textContent.length;
+        if (e.key === "ArrowLeft" && offset === 0) {
+          var idxL = line.segments.indexOf(seg);
+          if (idxL > 0) { e.preventDefault(); focusTextSegment(line.segments[idxL - 1], true); }
+          else { var iL = indexOf(line); if (iL > 0) { e.preventDefault(); focusLine(lines[iL - 1], true); } }
+          return;
+        }
+        if (e.key === "ArrowRight" && offset === len) {
+          var idxR = line.segments.indexOf(seg);
+          if (idxR < line.segments.length - 1) { e.preventDefault(); focusTextSegment(line.segments[idxR + 1], false); }
+          else { var iR = indexOf(line); if (iR < lines.length - 1) { e.preventDefault(); focusLine(lines[iR + 1]); } }
+          return;
+        }
+        if (e.key === "Backspace" && offset === 0) {
+          var idxB = line.segments.indexOf(seg);
+          if (idxB > 0) {
+            // Step INTO the previous segment rather than deleting it —
+            // see this section's header comment on why. For a math
+            // region specifically, this is the "first Backspace just
+            // moves you there" half of that design; a second Backspace
+            // from inside it is what can actually start removing it.
+            e.preventDefault();
+            focusTextSegment(line.segments[idxB - 1], true);
+          } else if (isTextLineEmpty(line)) {
+            // The very first segment, caret at its very start, AND the
+            // whole line is otherwise empty too (no later text, no math
+            // regions at all) — same "Backspace on an empty line merges
+            // up" convention wireLineKeydown() already applies to every
+            // plain contenteditable line type. A NON-empty line at this
+            // same position (there's more text, or a math region, later
+            // in it) is deliberately left alone here — a no-op, same as
+            // Backspace-at-the-very-start-of-a-non-empty-line already is
+            // for every other line type in this app.
+            var i0 = indexOf(line);
+            if (i0 > 0) {
+              e.preventDefault();
+              var prev0 = lines[i0 - 1];
+              removeLine(line);
+              focusLine(prev0, true);
+            }
+          }
+        }
+      });
+    }
+    // Creates one embedded math region's MathQuill field (wrapped in its
+    // own small container span — see this section's header comment for
+    // why) and wires its Enter/Backspace/Left-Right the same way every
+    // other MathQuill field in this app does. Enter finishes the WHOLE
+    // text-field line (onEnter(line), not anything segment-scoped) —
+    // same reasoning as wireTextSegmentKeydown()'s own Enter case.
+    function createTextMathField(line, seg) {
+      var el = document.createElement("span");
+      el.className = "text-math-field";
+      var field = MQ.MathField(el, {
+        handlers: {
+          enter: function () { onEnter(line); },
+          deleteOutOf: function (dir) { onTextMathDeleteOutOf(line, seg, dir); },
+          moveOutOf: function (dir) { onTextMathMoveOutOf(line, seg, dir); },
+          // Clears a stale matrix/formula/quantity "=" result the same
+          // way convertToMath()'s own math-line "edit" handler does —
+          // see appendFormulaResultInline()'s own comment for why this
+          // is tracked on the SEGMENT (seg.resultEl), not the line.
+          edit: function () {
+            if (seg.resultEl) { seg.resultEl.remove(); seg.resultEl = null; }
+            completionOnFieldEdited(field);
+          }
+        }
+      });
+      el._line = line;
+      el._textSeg = seg;
+      seg.type = "math";
+      seg.el = el;
+      seg.field = field;
+      return field;
+    }
+    // Left/Right at an embedded math field's edge: step to the
+    // adjacent segment in reading order, or out to the notebook line
+    // above/below at either end of the whole text-field line — the
+    // math-field-side mirror of wireTextSegmentKeydown()'s own
+    // ArrowLeft/ArrowRight handling.
+    function onTextMathMoveOutOf(line, seg, dir) {
+      var idx = line.segments.indexOf(seg);
+      if (dir === MQ.L) {
+        if (idx > 0) focusTextSegment(line.segments[idx - 1], true);
+        else { var i = indexOf(line); if (i > 0) focusLine(lines[i - 1], true); }
+      } else if (dir === MQ.R) {
+        if (idx < line.segments.length - 1) focusTextSegment(line.segments[idx + 1], false);
+        else { var i2 = indexOf(line); if (i2 < lines.length - 1) focusLine(lines[i2 + 1]); }
+      }
+    }
+    // Backspace-when-empty on an embedded math field: removes the whole
+    // region (MathQuill only calls this once the field has nothing left
+    // to delete within it — see this section's header comment for why
+    // that's the right trigger for "actually delete this region," not
+    // merely touching its edge). Re-merges the two now-adjacent text
+    // segments on either side back into one (preserving the
+    // "segments[0] is always text, no two text segments ever sit
+    // adjacent" invariant this whole feature relies on), landing the
+    // caret exactly at the merge point.
+    function onTextMathDeleteOutOf(line, seg, dir) {
+      if (dir !== MQ.L) return;
+      var idx = line.segments.indexOf(seg);
+      var prevSeg = line.segments[idx - 1] || null;
+      var nextSeg = line.segments[idx + 1] || null;
+      seg.el.remove();
+      line.segments.splice(idx, 1);
+      if (prevSeg && nextSeg && prevSeg.type === "text" && nextSeg.type === "text") {
+        var mergeOffset = prevSeg.el.textContent.length;
+        prevSeg.el.textContent = prevSeg.el.textContent + nextSeg.el.textContent;
+        nextSeg.el.remove();
+        line.segments.splice(line.segments.indexOf(nextSeg), 1);
+        placeCaretAtOffset(prevSeg.el, mergeOffset);
+        return;
+      }
+      // Defensive only — see this section's header comment on the
+      // segments[0]-is-always-text invariant, which means this can't
+      // actually be reached in practice (the same "shouldn't normally
+      // happen but defensive" spirit focusLine()'s own program-type
+      // branch already documents for its own zero-fields case).
+      if (line.segments.length === 0) { focusLine(revertTextToPending(line), true); return; }
+      if (nextSeg) focusTextSegment(nextSeg, false);
+      else if (prevSeg) focusTextSegment(prevSeg, true);
+    }
+    // Ctrl+Shift+M pressed while focus is in a plain-prose segment:
+    // splits it at the caret and inserts a brand-new, empty math region
+    // right there — "before" keeps this segment's own identity/el
+    // (simplest: no DOM node needs recreating for the text that stays
+    // in place), "after" (possibly empty, e.g. inserting at the very
+    // end of the prose typed so far) becomes a new trailing segment.
+    function insertMathRegionInTextSegment(line, seg, offset) {
+      var text = seg.el.textContent;
+      var before = text.slice(0, offset), after = text.slice(offset);
+      seg.el.textContent = before;
+      var mathSeg = {}, afterSeg = {};
+      var idx = line.segments.indexOf(seg);
+      line.segments.splice(idx + 1, 0, mathSeg, afterSeg);
+      var field = createTextMathField(line, mathSeg);
+      seg.el.after(mathSeg.el);
+      createTextSegmentEl(line, afterSeg, after);
+      mathSeg.el.after(afterSeg.el);
+      field.focus();
+    }
+    // Ctrl+Shift+M pressed while focus is ALREADY in an embedded math
+    // field: inserts a new one directly after it — no text segment
+    // forced in between (see this section's header comment: adjacent
+    // math regions with no text between them are allowed, not an
+    // invariant violation).
+    function insertMathRegionAfterSegment(line, afterSeg) {
+      var idx = line.segments.indexOf(afterSeg);
+      var newSeg = {};
+      line.segments.splice(idx + 1, 0, newSeg);
+      var field = createTextMathField(line, newSeg);
+      afterSeg.el.after(newSeg.el);
+      field.focus();
+    }
+    // Mathcad's own text-region trigger: a bare '"' on a pending line
+    // (see wirePendingInput() above) turns it into a text-field line —
+    // one plain-prose segment to start, same as a brand-new matrix
+    // starting with one empty cell.
+    function convertToText(line) {
+      var container = document.createElement("div");
+      container.className = "line text-line";
+      line.el.replaceWith(container);
+      line.el = container;
+      line.type = "text";
+      container._line = line;
+      var seg = {};
+      line.segments = [seg];
+      var el = createTextSegmentEl(line, seg, "");
+      container.appendChild(el);
+      el.focus();
+    }
+    // Reverses convertToText(): turns the (now fully emptied) text-field
+    // line back into a plain editable pending line — the text-field
+    // equivalent of revertToPending()/revertProgramToPending() above.
+    function revertTextToPending(line) {
+      var el = document.createElement("div");
+      el.className = "line pending";
+      el.contentEditable = "true";
+      el.spellcheck = false;
+      line.el.replaceWith(el);
+      line.el = el;
+      line.type = "pending";
+      el._line = line;
+      delete line.segments;
       wireLineKeydown(line);
       wirePendingInput(line);
       return line;
@@ -4964,6 +5538,17 @@
       if (progEl && progEl._progField) return progEl._progField.field;
       var cellEl = target.closest ? target.closest(".matrix-cell") : null;
       if (cellEl && cellEl._line) return cellEl._line.rows[cellEl._row][cellEl._col];
+      // A text-field line's own embedded math region (TODO.md's
+      // text-fields item) — same "smaller field nested inside a bigger
+      // line object" shape as the two checks above. Adding this case
+      // here (rather than only in the global keydown listener's own
+      // dedicated block) is what makes Greek letters, the integral
+      // trigger, and inline code-completion all work inside an embedded
+      // region for free, with no changes to any of those three features
+      // themselves — exactly the same reason the matrix-cell/
+      // program-field cases above were added here in the first place.
+      var textMathEl = target.closest ? target.closest(".text-math-field") : null;
+      if (textMathEl && textMathEl._textSeg) return textMathEl._textSeg.field;
       var hostLineEl = target.closest ? target.closest(".math-line, .graph-line") : null;
       var hostLine = hostLineEl && hostLineEl._line;
       return hostLine ? hostLine.mathField : null;
@@ -5359,6 +5944,43 @@
         return;
       }
 
+      // --- Embedded math region insert: Ctrl+Shift+M -------------------
+      // TODO.md's text-fields item: "M" for Math, confirmed unclaimed
+      // before picking it (structural shortcuts above use I/R/W/N/B/T/E;
+      // Greek uppercase uses G/D/Q/L/J/U/F/Y/O — see those sections' own
+      // comments). Works from two different starting points: focus in a
+      // plain-prose segment (splits it at the caret) or focus already in
+      // an existing embedded math field (inserts a new region right
+      // after it) — see insertMathRegionInTextSegment()/
+      // insertMathRegionAfterSegment() for the two cases. Unconditional
+      // preventDefault()/stopImmediatePropagation() the moment the combo
+      // matches, NOT gated on either resolving (same reasoning the
+      // program-block R/W/N/B/T/E block just above gives for its own
+      // unconditional guard): Chromium/a full browser's own Ctrl+Shift+M
+      // is the multi-profile "switch person" picker, which this embedded
+      // QtWebEngineView has no actual multi-profile browser chrome to
+      // show at all (unlike Ctrl+Shift+I's DevTools, which IS reachable
+      // here — see that block's own comment) — but nothing in this app
+      // has any other use for this exact combo either way, so there's no
+      // upside to ever leaving it unguarded on the chance it does
+      // something.
+      if (mod && e.shiftKey && !e.altKey && (e.key === "m" || e.key === "M")) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        var mTextSegEl = e.target.closest ? e.target.closest(".text-segment") : null;
+        var mTextSeg = mTextSegEl && mTextSegEl._textSeg;
+        if (mTextSeg) {
+          var mOffset = caretOffsetIn(mTextSegEl);
+          insertMathRegionInTextSegment(mTextSegEl._line, mTextSeg, mOffset === null ? mTextSegEl.textContent.length : mOffset);
+          return;
+        }
+        var mMathEl = e.target.closest ? e.target.closest(".text-math-field") : null;
+        var mMathSeg = mMathEl && mMathEl._textSeg;
+        if (mMathSeg) {
+          insertMathRegionAfterSegment(mMathEl._line, mMathSeg);
+        }
+        return;
+      }
+
       // Nothing below this point wants to intercept a Ctrl/Cmd combo
       // (copy, paste, select-all, ...), so let those all through as-is.
       if (mod) return;
@@ -5499,6 +6121,66 @@
             pf.field.typedText("=");
             evaluateProgramAndAppend(pf.progLine, pf.field, pf.stmt, capturedLatex);
           }
+          return;
+        }
+        return;
+      }
+
+      // --- Text-field embedded math-region keys ------------------------
+      // TODO.md's text-fields item: an embedded math region gets the
+      // exact same construct/evaluation keys an ordinary top-level math
+      // line's field does — ":"/";"/"\\"/"|"/"$"/"#" go straight through
+      // insertChar() with a synthetic {mathField: ...} wrapper, the same
+      // established pattern the program-field block just above already
+      // uses for its own non-"=" special characters (rather than
+      // generalizing insertChar() itself, which already accepts this
+      // shape). "=" needs its own handling, not insertChar()'s own "="
+      // branch, because the result has to be appended right after THIS
+      // region specifically (evaluateAndAppendInline()), not at the end
+      // of the whole line the way insertChar()'s existing branch
+      // assumes a line's field is the ONLY thing on it. Tab moves
+      // between segments (MathQuill has no configurable "Tab" handler,
+      // same reason matrix cells/program fields already intercept it
+      // here too) — Enter/Backspace/Left/Right are deliberately NOT
+      // handled here at all: they're MathQuill's own `handlers.enter`/
+      // `deleteOutOf`/`moveOutOf`, wired in createTextMathField(), and
+      // intercepting them here too would make those configured handlers
+      // permanently dead code (this file's own established "never
+      // shadow a key MathQuill already handles" rule).
+      var tMathEl = e.target.closest ? e.target.closest(".text-math-field") : null;
+      var tSeg = tMathEl && tMathEl._textSeg;
+      if (tSeg) {
+        var tLine = tMathEl._line;
+        if (e.key === "Tab") {
+          e.preventDefault(); e.stopImmediatePropagation();
+          var tIdx = tLine.segments.indexOf(tSeg);
+          if (!e.shiftKey) {
+            if (tIdx < tLine.segments.length - 1) focusTextSegment(tLine.segments[tIdx + 1], false);
+            else exitTextLineForward(tLine);
+          } else {
+            if (tIdx > 0) focusTextSegment(tLine.segments[tIdx - 1], true);
+            else exitTextLineBackward(tLine);
+          }
+          return;
+        }
+        if (e.key === ":" || e.key === ";" || e.key === "\\" || e.key === "|" || e.key === "$" || e.key === "#") {
+          e.preventDefault(); e.stopImmediatePropagation();
+          insertChar({ mathField: tSeg.field }, e.key);
+          return;
+        }
+        if (e.key === "=") {
+          e.preventDefault(); e.stopImmediatePropagation();
+          // Same "define-and-immediately-show on one line" stripping
+          // insertChar()'s own "=" branch already does (see its own
+          // comment) — "x:=5=" has to evaluate the RHS "5", not the
+          // whole "x:=5" (which would read as an undefined reference to
+          // itself).
+          var tExprLatex = tSeg.field.latex();
+          var tLhsSoFar = parseDefinitionLHS(tExprLatex);
+          var tToEval = (tLhsSoFar && tLhsSoFar.rest.indexOf(":=") === 0) ? tLhsSoFar.rest.slice(2) : tExprLatex;
+          tSeg.field.moveToRightEnd();
+          tSeg.field.typedText("=");
+          evaluateAndAppendInline(tLine, tSeg, tToEval);
           return;
         }
         return;
@@ -5647,6 +6329,21 @@
         if (line.type === "heading-1") return { type: "title", content: line.el.textContent };
         if (line.type === "heading-2") return { type: "paragraph", content: line.el.textContent };
         if (line.type === "heading-3") return { type: "subparagraph", content: line.el.textContent };
+        // A text-field line (TODO.md's text-fields item): plain prose
+        // passed straight through, with each embedded math region's own
+        // typed LaTeX (never its evaluated result, same convention the
+        // "math" case above already follows) wrapped as inline LaTeX
+        // math mode — Backend::blocksToLatex (src/backend.cpp) passes a
+        // "text" block's content straight into the .tex output
+        // unmodified, so "\(...\)" is what actually renders as math
+        // there, confirmed against that file before picking this
+        // wrapping rather than some notebook.html-only convention.
+        if (line.type === "text") {
+          var textParts = line.segments.map(function (seg) {
+            return seg.type === "math" ? "\\(" + seg.field.latex() + "\\)" : seg.el.textContent;
+          });
+          return { type: "text", content: textParts.join("") };
+        }
         return { type: "text", content: line.el.textContent };
       });
     }

@@ -2,3 +2,5 @@
 - [Symbolic integration design](symbolic-calculus-integration.md) — phase 2 (indefinite integrals) trigger syntax and scope decisions, built on phase 1's AST
 - [Program blocks](program-blocks.md) — for/while/if/break/continue/return construct: data model, keybindings, interpreter, known v1 limitations
 - [Units Phase 1+2](units-phase1-quantity-type.md) — quantity type/dims threading + full unit list; spec gaps found (\frac opName, un-indexed sqrt, edit-handler cleanup, "min" vs MathQuill's \min, Ω display-label mapping)
+- [Text-field line type](text-fields-line-type.md) — prose + embedded live math regions: segment model, Ctrl+Shift+M, same-line variable scope, resolveMathField reuse
+- [collectDefinitions "=" bug](collectdefinitions-equals-bug.md) — PRE-EXISTING unfixed bug: a variable read back wrong if its line was ever evaluated with "=" before being referenced elsewhere

@@ -1468,3 +1468,90 @@ below was verified by building (`bin/build`), running the backend tests
     single-letter symbols' `.latex()` readback confirmed literal (no
     MathQuill auto-token collisions) except the dropped `min`; and the
     F1 overlay's new Units section confirmed present via DOM query.
+- **Text-field line type** — `"` at the start of a line (Mathcad's own
+  text-region convention) starts a line of plain prose with any number
+  of live, embedded MathQuill fields in it, freely interspersed with
+  the text — e.g. `"Given radius r:=5, area is A:=\pi r^2 which gives
+  A=` all on one line, with `r:=5`/`A:=\pi r^2`/`A=` each a real,
+  separately-focusable math field, not simulated text. `line.segments`
+  is the content model: a flat ordered array of `{type:"text", el}`
+  (a small contenteditable span) and `{type:"math", el, field}` (a
+  real `MQ.MathField`), reusing the same "discrete focusable
+  sub-elements chained together" shape matrix-cell/program-field
+  already established — just two kinds of segment, with no enforced
+  alternation (two math regions can sit directly adjacent).
+  - **`Ctrl+Shift+M`** inserts a live math region at the cursor —
+    confirmed unclaimed before picking it (structural shortcuts use
+    I/R/W/N/B/T/E, Greek-uppercase uses G/D/Q/L/J/U/F/Y/O), and guarded
+    unconditionally since Chromium's own Ctrl+Shift+M (profile
+    switcher) has no UI to show inside this embedded QtWebEngineView.
+  - **A `:=` typed into one embedded region is visible to a later
+    region of the SAME line, and to every line below** — the
+    trickiest correctness point in the feature. Solved by extracting
+    the per-line definition-parsing logic that used to live inline in
+    `collectDefinitions()` into a shared `collectDefinitionFromLatex()`
+    (zero behavior change for every existing math-line caller — a
+    faithful mechanical extraction, confirmed by diff), then adding an
+    optional `uptoSegmentIndex` argument to `collectDefinitions()`
+    itself: when given (only ever by a text-field line's own
+    evaluation path), it additionally scans THIS line's own earlier
+    segments after the normal "every line before this one" loop
+    finishes, so a region's own position within its line extends the
+    usual document-order rule rather than replacing it. Every other
+    caller (`evaluateAndAppend`, `renderGraph`, ...) never passes the
+    new argument, so their behavior is provably unchanged.
+  - **Backspace at a math region's boundary** — a deliberate choice:
+    stepping onto a region's edge from the text side focuses it first
+    (mirrors this app's `moveOutOf` convention — an edge steps you in,
+    it doesn't eat what's there); only an already-EMPTY field's
+    Backspace (MathQuill's own `deleteOutOf`, the same trigger every
+    other field in this app already uses for "actually delete me")
+    removes the whole region, re-merging the two now-adjacent text
+    segments and landing the caret at the exact merge point. A region
+    the user put real content into can never vanish on a single stray
+    Backspace.
+  - **Export**: confirmed zero backend changes needed before building
+    anything — `src/backend.cpp`'s `Block::Text` already passes its
+    `content` straight through unmodified, so a text-field line exports
+    each embedded region's own typed LaTeX (never its evaluated
+    result, same convention an ordinary math line's export already
+    follows) wrapped `\(...\)` for inline LaTeX math mode, in reading
+    order.
+  - Greek letters, the integral trigger, and inline code-completion all
+    work inside an embedded region for free, zero changes to any of
+    those three features — a `.text-math-field` case was added to the
+    shared `resolveMathField()` resolver (the same place matrix-cell/
+    program-field already hook in), not reimplemented per-feature.
+  - Verified independently by the manager, not just trusting the
+    delegated report: read the full ~780-line diff to `src/notebook.html`
+    directly (not summarized), confirming the `collectDefinitions()`
+    extraction is behavior-preserving and the dispatcher cases are
+    complete. Then live-verified via `claude-in-chrome` against the
+    real page, independently of the implementing session's own tests:
+    `"` starts a text field; plain prose containing `r:=5` typed as
+    literal text (not inside a math region) correctly does NOT define
+    anything (confirms prose is never parsed for definitions, only an
+    actual embedded region is); a full worked example with THREE
+    embedded regions (`r:=5`, `A:=\pi r^2`, `A=`) on one line correctly
+    evaluated to `A = 78.539816`, confirming same-line cross-region
+    definition visibility end to end; real `Enter` inside an embedded
+    region correctly finished the whole line and created a new one
+    below.
+  - **Found and confirmed independently, NOT fixed, now queued** (see
+    `TODO.md`): a genuine pre-existing bug, unrelated to text fields —
+    reproduced on a bare top-level math line with zero text-field
+    involvement, and independently reproduced by the manager against
+    the exact last-committed build (`git show HEAD:src/notebook.html`)
+    to rule out this session's own `collectDefinitions()` refactor
+    before queuing it. Typing `x:=5` then `=` to sanity-check it makes
+    the field's own LaTeX literally `x:=5=5` (`insertChar()`'s `"="`
+    branch types the result into the same field). A later line
+    referencing `x` then reads back `1`, not `5` — because
+    `collectDefinitionFromLatex()` hands the leftover `"5=5"` to
+    `evaluateLatex()`, whose top-level entry point
+    (`parseComparisonExpr`, added for program blocks) parses it as a
+    comparison (`5=5` → true → `1`) rather than "5, plus a stray
+    trailing =5". Real and everyday-reachable: define a variable, press
+    `=` once to sanity-check it, then use it later — full repro and a
+    suggested fix direction are in `.claude/agent-memory/frontend/
+    collectdefinitions-equals-bug.md`.

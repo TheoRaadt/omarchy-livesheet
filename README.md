@@ -235,6 +235,36 @@ to it, e.g. `5*kg` or `3ft`:
 - No Celsius/Fahrenheit or other additive-offset units — only
   multiplicative unit scaling (Kelvin only, for temperature)
 
+`"` at the start of a line starts a **text field** — plain prose with
+any number of live, embedded math regions in it (Mathcad's own
+text-region convention), e.g. "Given radius `r:=5`, area is
+`A:=\pi r^2` which gives `A=` when evaluated." all on one line:
+
+- Type directly into the prose the same way you would a heading —
+  there's no rich formatting (bold/italic/lists), just plain text
+- `Ctrl+Shift+M` inserts a live math field at the cursor, wherever it
+  is — inside the prose (splitting it there) or right after an
+  existing math region. That field supports exactly the same `:=`,
+  function-definition, and `=` evaluation an ordinary math line does
+- A `:=` typed into one region is visible to any later region on the
+  **same** line, and to every line below it — document order, left to
+  right, same rule an ordinary math line's definitions already follow
+- **Tab** / **Shift+Tab**, or the **arrow keys** at a segment's edge,
+  move between the text and math regions, stepping out to the
+  notebook line before/after at the outer edge — same convention
+  matrix cells already use
+- **Backspace** right after a math region steps into it first, rather
+  than deleting it outright — only once that region is actually empty
+  does a further Backspace remove it (merging the surrounding text
+  back together). Backspace at the very start of an otherwise-empty
+  text field removes the whole line, same as any other empty line
+- **Enter** finishes the text field and starts a new line below it,
+  the same as every other line type — this is one notebook line, not
+  a multi-paragraph block
+- Exported as plain text with each math region wrapped as inline LaTeX
+  math (`\(...\)`), in reading order — not its evaluated result,
+  same convention a plain math line's export already follows
+
 ## Shortcuts
 
 | Key      | Action   |
@@ -249,6 +279,7 @@ to it, e.g. `5*kg` or `3ft`:
 | `Ctrl+Shift+B` | Inside a program block: insert `break` |
 | `Ctrl+Shift+T` | Inside a program block: insert `continue` |
 | `Ctrl+Shift+E` | Inside a program block: insert `return` |
+| `Ctrl+Shift+M` | Inside a text field: insert a live math region at the cursor |
 
 ### Greek letters
 
