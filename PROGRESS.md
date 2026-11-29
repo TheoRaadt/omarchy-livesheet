@@ -1991,6 +1991,28 @@ below was verified by building (`bin/build`), running the backend tests
   - This was the `frontend` subagent's last task before the new
     `debugger` subagent (see below) existed — a future bug of this
     shape routes there instead.
+- **`README.md` sync pass, 2026-11-29** — user-requested full audit of
+  every `.md` file against actual shipped state, following this
+  project's own `livesheet-manage-project` skill guidance that
+  `README.md` drifts silently and needs its own deliberate check, not
+  just `TODO.md`/`PROGRESS.md`'s own reliably-updated upkeep. Found
+  three real user-facing features that had shipped and were verified
+  in this file but never made it into `README.md` at all:
+  - The entire **F1 in-app help overlay** feature (shipped 2026-11-26,
+    redesigned 2026-11-29 — see the entry above) — not mentioned
+    anywhere, including missing from the Shortcuts table (`F1`/`Esc`
+    weren't listed at all).
+  - **Inline code-completion** for built-in function names (shipped
+    2026-11-24, see the entry above) — same gap, zero mentions.
+  - `sum(A)` (shipped 2026-11-29) and the entire `normpdf(x)`/
+    `normcdf(x)` standard-normal-distribution feature (shipped
+    2026-11-29) — both missing from the statistics list/math-fields
+    section despite being fully shipped and verified above.
+  All four added to `README.md` in the same style/density as the
+  surrounding prose (no new section structure invented). Everything
+  else in `README.md` was cross-checked against this file's "Done"
+  list feature-by-feature and found already current — no other gaps
+  found this pass.
 - **Added a `debugger` subagent** (`.claude/agents/debugger.md`),
   project tooling rather than a notebook feature. `frontend`/`backend`
   each own one domain and build new things in it; a bug's root cause

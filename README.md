@@ -90,6 +90,12 @@ Inside a math field:
   `mod(-7,4) = 1`, not `-3`. `gcd(a, b)` / `lcm(a, b)` take any two
   integers (negative allowed) and use the standard absolute-value
   convention — e.g. `gcd(-12,18) = 6`, never a negative result
+- `normpdf(x)` / `normcdf(x)` are the density/cumulative distribution of
+  the **standard normal** (mean 0, stdev 1) at `x` — e.g. `normcdf(0)`
+  followed by `=` gives `= 0.5` and `normpdf(0)` gives `= 0.398942`.
+  Broadcasts over a range variable the same as any other function. A
+  general version taking its own mean/stdev isn't supported yet — pass
+  an already-standardized `z` instead
 - `Ctrl+<letter>` / `Ctrl+Shift+<letter>` insert a lowercase/uppercase
   Greek letter (Mathcad's own convention — see the Shortcuts table
   below for the full mapping), usable as an ordinary variable name,
@@ -139,9 +145,11 @@ a **named matrix** is a real value later lines can use:
 - `mean(A)`, `median(A)`, `mode(A)`, `variance(A)` (population,
   divide-by-`n`), `stdev(A)`, `min(A)`, `max(A)`, `range(A)` (`max(A) -
   min(A)`), `quantile(A, p)` (`p` in `[0,1]`), `percentile(A, p)` (`p`
-  in `[0,100]`, same formula), `skewness(A)`, and `kurtosis(A)` —
-  statistics a range variable's own values accept too, reading a
-  matrix flattened row-major. `mode` breaks a frequency tie by
+  in `[0,100]`, same formula), `skewness(A)`, `kurtosis(A)`, and
+  `sum(A)` — statistics a range variable's own values accept too,
+  reading a matrix flattened row-major. `sum` of an empty collection is
+  `0` (unlike every sibling function here, for which "of nothing" is
+  undefined and throws). `mode` breaks a frequency tie by
   returning the smallest tied value, not a list of every tied value.
   `quantile`/`percentile` interpolate linearly between order statistics
   (Hyndman & Fan's "Type 7" method — the default in both R's
@@ -332,6 +340,20 @@ text-region convention), e.g. "Given radius `r:=5`, area is
   math (`\(...\)`), in reading order — not its evaluated result,
   same convention a plain math line's export already follows
 
+`F1` opens an in-app **keyboard reference** — a compact cheat sheet
+covering every section above as key→action tables, docked to the right
+of the window rather than a popup dialog: the notebook stays fully
+visible and live/editable in the remaining space the whole time it's
+open, so you can look at both side by side instead of one blocking the
+other. `F1` again, `Esc`, or the `×` button close it.
+
+As you type a built-in function's name (2+ letters), a small
+autocomplete dropdown appears at the cursor listing matches (e.g.
+typing "de" suggests `det`); **Up**/**Down** moves the highlight,
+**Enter**/**Tab** finishes typing the highlighted match (plus the
+following `(`), and **Escape** dismisses it leaving what you've typed
+untouched.
+
 ## Shortcuts
 
 | Key      | Action   |
@@ -339,6 +361,8 @@ text-region convention), e.g. "Given radius `r:=5`, area is
 | `Ctrl+S` | Export   |
 | `Ctrl+Q` | Quit     |
 | `Ctrl+L` | Toggle a dark sheet look (vs. the default white-paper/black-ink) — session-only, not remembered between launches |
+| `F1`     | Open/close the keyboard reference |
+| `Esc`    | Close the keyboard reference (if open) |
 | `Ctrl+Shift+I` | Insert an indefinite-integral template |
 | `Ctrl+Shift+R` | Inside a program block: insert a `for` loop |
 | `Ctrl+Shift+W` | Inside a program block: insert a `while` loop |
