@@ -1302,6 +1302,84 @@ below was verified by building (`bin/build`), running the backend tests
     correctly flipped its colors live (confirmed via a second
     screenshot, light → dark). No native interception of F1 by Qt/
     Chromium observed, confirming the static analysis above.
+  - **2026-11-29 follow-up: redesigned from a centered, backdrop-dimmed
+    modal into a right-docked side panel**, user-requested so the
+    notebook and the help reference can be read side by side instead of
+    one blocking the other (described as making it "Omarchy" —
+    everything visible side by side, tiling-style, rather than a
+    classic popup dialog). `.help-overlay` now docks to the right at a
+    fixed `--help-dock-width` (37%), full height, no backdrop;
+    `body.help-open` adds right padding equal to that width, which
+    shrinks `#notebook`'s own (`auto`) layout width to make room rather
+    than letting the dock cover it — no new flex wrapper needed. The
+    notebook stays fully live/interactive the whole time help is open
+    (a deliberate behavior change, not just a visual one): the old
+    `captureFocusState()`/`restoreFocusState()` focus-trap machinery
+    was removed entirely rather than adapted, along with the click-
+    outside-the-backdrop-closes handler (there's no backdrop to click
+    outside of any more). Toggling closed still works identically via
+    `F1`, `Esc` (confirmed to still fire correctly with focus genuinely
+    in the notebook, not the panel — the existing check was already
+    keyed on overlay-open state, not panel focus, so needed no change),
+    or the `×` button.
+    - **Real bug found and fixed during verification, not in the
+      original ask**: shrinking the panel from the old ~760px-capped
+      modal down to a ~37%-of-window dock broke the existing
+      `table-layout: auto` help tables — a handful of rows that pack
+      several function names into one `<code>` cell (worst case:
+      `mean(A) median(A) mode(A) variance(A) stdev(A) sum(A)`) forced
+      that column wide enough to push the entire description column
+      off-screen, invisible, at any realistically-sized window
+      (confirmed broken at 900/1024/1280px, not just some extreme
+      narrow case). Fixed with `table-layout: fixed` + a 42%-width first
+      column, plus changing `.help-panel code`'s `white-space` from
+      `nowrap` to `normal` (multi-name cells need to actually wrap at
+      their internal spaces; no single-identifier code snippet
+      elsewhere on the page has anywhere to wrap anyway, so nothing
+      else regressed). Caught specifically because verification swept
+      several realistic window widths rather than screenshotting just
+      one — now also a standing lesson in `.claude/agents/frontend.md`.
+    - Also audited the help tables against every actual builtin
+      (`BUILTIN_FUNCTION_NAMES`/`NATIVE_BUILTINS`/`WRAPPED_BUILTINS`/
+      `parseAtom()`'s dispatch branches) while making this change: the
+      built-in named-function row (`sin cos tan ...`/`ln`/`log`/`exp`)
+      turned out to already be present (added when the overlay itself
+      first shipped, 2026-11-26, above) — the one genuine gap was
+      `sum(A)`, added to the existing stats row the same day it shipped
+      (see the statistical-functions entry above), noting its one
+      behavioral difference from its row-mates: `sum` of an empty
+      collection is `0`, not an error.
+    - Verified live against the real compiled app (headless Chromium
+      over the DevTools Protocol, `claude-in-chrome` not connected in
+      that environment, and independently re-confirmed by the manager
+      against the actual `build/livesheet` binary via `grim`
+      screenshots): `F1` opens the dock on the right at the correct
+      width with the notebook fully visible (not dimmed/covered) at
+      reduced width alongside it; typing into a notebook line while the
+      dock is open actually updates it, confirming the notebook is
+      still live, not inert; `Esc` closes the dock with focus
+      genuinely in the notebook; `F1` and the `×` button both reopen/
+      close it; both paper and dark mode render the dock's colors
+      correctly; the panel scrolls independently of the notebook when
+      its content overflows; every new/existing function row renders
+      correctly post-fix at 900/1024/1280/1600px. Regression-checked
+      `Ctrl+L`/`Ctrl+S` unaffected. `bin/build`/`bin/test` clean, 7/7 —
+      reconfirmed independently by the manager, not just the
+      implementing session's own report.
+    - **Incident during the manager's own independent live-check,
+      worth recording**: driving the real compiled binary with `wtype`
+      hit the same focus flakiness noted elsewhere in this file (see
+      the inline-completion feature's own "environment incident" entry)
+      — a `wtype`'d keystroke meant for the `livesheet` window landed in
+      the manager's own terminal instead after focus silently drifted
+      there between commands, with no error or warning. Caught
+      immediately (the terminal's own unsent input line, not any
+      document state, was affected) and corrected with matching
+      backspaces before anything was submitted — no actual harm, but a
+      reminder that this sandbox's window focus cannot be assumed
+      stable between consecutive `wtype` calls even within one
+      verification pass; re-check `hyprctl activewindow` before every
+      keystroke that matters, not just once at the start.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully

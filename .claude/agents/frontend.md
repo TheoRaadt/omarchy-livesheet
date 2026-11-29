@@ -845,3 +845,56 @@ the ones below already were.
   typed in full, but silently get zero completion-dropdown help while
   typing it, a regression easy to miss since the feature still
   "works," it just doesn't help anymore for the new name specifically.
+- **2026-11-29** — Redesigned the F1 help overlay from a centered,
+  backdrop-dimmed modal into a right-docked, non-focus-trapping panel
+  (CSS: `.help-overlay`/`.help-panel`/new `body.help-open` class; JS:
+  `openHelpOverlay()`/`closeHelpOverlay()`). Two findings, both only
+  caught by live-testing at REALISTIC window widths (1600px+), not by
+  eyeballing the diff or testing at one large viewport:
+  1. Shrinking the panel from the old modal's 760px-capped width down
+     to a ~37%-of-window dock immediately broke `table-layout: auto`'s
+     column sizing: a handful of help-table rows pack several `<code>`
+     pills into one first-column cell (worst offender: `mean(A)
+     median(A) mode(A) variance(A) stdev(A) sum(A)` at ~415px natural
+     width), and `auto` layout sizes a table's shared column from its
+     single widest cell across the WHOLE table — so that one row's
+     width got applied to every row in the Matrices table, pushing the
+     entire second (description) column off the right edge of the
+     panel, invisible, at any window narrower than ~1500px (confirmed
+     broken at 900/1024/1280px — not an edge case, a completely normal
+     desktop width). Fixed with `table-layout: fixed` plus an explicit
+     `td:first-child { width: 42% }`.
+  2. That alone wasn't enough: two of those multi-name rows (`sin cos
+     tan sec csc cot`, and the `mean(...)...sum(A)` row) are each ONE
+     single `<code>` element with the function names separated by
+     plain spaces inside it, not six separate `<code>` spans — so the
+     pre-existing `.help-panel code { white-space: nowrap }` rule (fine
+     in the old wide modal) made each of those one atomic, unbreakable
+     run regardless of column width. `table-layout: fixed` cannot fix
+     an inline element refusing to wrap at its own internal spaces;
+     had to also change `white-space: nowrap` to `normal` on
+     `.help-panel code`. Confirmed this is safe for every OTHER code
+     snippet on the page (not just these two rows) by reasoning that a
+     single-identifier `<code>` with no internal spaces (`Ctrl+Shift+I`,
+     `A^-1`, ...) has nowhere to wrap anyway, so relaxing nowrap only
+     changes behavior for the multi-name cells that actually needed it
+     — then verified empirically (no other row regressed at any tested
+     width 900–1600px). General lesson: when a task's spec says "keep
+     the panel's existing internal styling as-is" while changing the
+     panel's own outer size, that instruction is about preserving
+     *appearance*, not an excuse to skip verifying that existing
+     internal CSS still behaves correctly at the NEW size — a width-
+     dependent bug like this one is invisible from reading the diff or
+     testing at a single comfortable viewport size; it only surfaces by
+     testing multiple realistic widths, which is what actually caught
+     it here (a `getBoundingClientRect()` sweep across 900/1024/1280/
+     1600px, not a visual screenshot eyeball at one size).
+  3. Separately: `.keystroke("Enter")`/synthetic-event gotchas aside,
+     a genuinely NEW one this session — a CDP `Emulation.
+     setDeviceMetricsOverride` viewport override does NOT persist
+     across a websocket disconnect/reconnect to the same page target;
+     a later script opening a fresh CDP connection to the same tab
+     silently saw the viewport revert to its pre-override size. Keep
+     the viewport-set, navigate, and all measurements that depend on a
+     specific window size within the SAME CDP session/script, not
+     split across separate script invocations against the same tab.

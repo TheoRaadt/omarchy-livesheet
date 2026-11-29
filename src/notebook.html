@@ -27,10 +27,26 @@
     --bg: #ffffff;
     --ink: #111111;
   }
+  /* Shared by .help-overlay's own width and body.help-open's reserved
+     space below, so the dock and the room made for it never drift out
+     of sync with each other. */
+  html {
+    --help-dock-width: 37%;
+  }
   #notebook {
     padding: 40px 48px;
     max-width: 820px;
     margin: 0 auto;
+  }
+  /* While the F1 help dock is open: body gets right padding equal to
+     the dock's own width, which — since #notebook's width is "auto" —
+     shrinks #notebook's available layout width by exactly that much
+     instead of letting the fixed-position dock simply cover it. This
+     is the "set a wrapper's padding/width directly" option (no flex
+     wrapper exists around #notebook today, and adding one just for
+     this would be more disruptive than this one rule). */
+  body.help-open {
+    padding-right: var(--help-dock-width);
   }
   .line {
     margin: 10px 0;
@@ -346,36 +362,36 @@
     color: var(--bg, #0e0e10);
   }
   /* F1 help overlay (toggleHelpOverlay()/openHelpOverlay()/closeHelpOverlay()
-     below). A scannable cheat sheet, not README's prose — see the big
-     comment by openHelpOverlay() for the focus-save/restore contract. The
-     panel's own colors read through --bg/--ink exactly like every other
-     themed element on the page (see the html.paper comment above) so it
-     flips correctly with Ctrl+L whether that happens before, during, or
-     after the overlay is open. The dark backdrop scrim behind it is
-     deliberately NOT themed the same way — it's just a universal dimmer,
-     equally appropriate under either look. */
+     below). A scannable cheat sheet, not README's prose. Docks to the
+     right of the window instead of the earlier centered, backdrop-dimmed
+     modal: the notebook stays fully visible (at a reduced width — see
+     body.help-open above) and fully interactive the whole time help is
+     open, so there's deliberately no dimming scrim and no focus trap
+     here any more (see openHelpOverlay()'s own comment). The panel's own
+     colors still read through --bg/--ink exactly like every other themed
+     element on the page (see the html.paper comment above), so it flips
+     correctly with Ctrl+L whether that happens before, during, or after
+     the dock is open. */
   .help-overlay {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--help-dock-width);
     z-index: 2000;
-    background: rgba(0, 0, 0, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    background: var(--bg, #0e0e10);
+    border-left: 1px solid currentColor;
+    box-shadow: -4px 0 24px rgba(0, 0, 0, 0.4);
   }
   .help-overlay[hidden] { display: none; }
   .help-panel {
     position: relative;
-    background: var(--bg, #0e0e10);
     color: var(--ink, #e6e6e6);
-    border: 1px solid currentColor;
-    border-radius: 8px;
-    width: 90%;
-    max-width: 760px;
-    max-height: 86vh;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
     overflow-y: auto;
     padding: 20px 32px 28px;
-    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
     outline: none;
   }
   .help-panel h2 {
@@ -394,9 +410,26 @@
   }
   .help-panel table {
     width: 100%;
+    /* table-layout: fixed (not part of the original centered-modal
+       design, added here) — found live-testing the new, much narrower
+       dock width: with the default "auto" layout, a handful of rows
+       whose first column packs several <code> pills (worst offender:
+       "mean(A) median(A) mode(A) variance(A) stdev(A) sum(A)" at
+       ~415px natural width) forced that column wide enough to push the
+       ENTIRE second (description) column off the right edge of the
+       panel at any realistic window width (confirmed broken — second
+       column invisible — at 900/1024/1280px wide, not just some
+       extreme narrow case). "auto" sizes a shared column from its
+       single widest cell across the whole table; "fixed" caps it at
+       the percentage below instead and lets that one row's content
+       wrap across lines like every other cell already does. */
+    table-layout: fixed;
     border-collapse: collapse;
     margin: 0.3em 0 0.9em;
     font-size: 0.9em;
+  }
+  .help-panel td:first-child, .help-panel th:first-child {
+    width: 42%;
   }
   .help-panel td, .help-panel th {
     text-align: left;
@@ -412,7 +445,19 @@
     background: rgba(128, 128, 128, 0.18);
     border-radius: 3px;
     padding: 0 4px;
-    white-space: nowrap;
+    /* NOT nowrap any more (was, in the original centered-modal design —
+       see the .help-panel table comment above for the full story): a
+       handful of rows pack several names into ONE <code> element
+       separated by plain spaces (e.g. "sin cos tan sec csc cot", or
+       "mean(A) median(A) mode(A) variance(A) stdev(A) sum(A)"), and
+       nowrap made each of those a single atomic, unbreakable run —
+       table-layout: fixed alone couldn't help, since the overflow was
+       this one inline element refusing to wrap at its own internal
+       spaces, not the table/column sizing. A single-identifier <code>
+       (no internal spaces, e.g. "Ctrl+Shift+I") has nowhere to wrap
+       anyway, so this only changes behavior for the multi-name rows
+       that actually needed it. */
+    white-space: normal;
   }
   .help-close {
     position: absolute;
@@ -434,11 +479,11 @@
        Shortcuts/Greek-letter tables, not its prose. Hand-written here
        (no build step in this project, see CLAUDE.md) and toggled by
        toggleHelpOverlay()/openHelpOverlay()/closeHelpOverlay() in the
-       script below. Starts hidden; tabindex="-1" makes the panel itself
-       focusable (via openHelpOverlay()'s own .focus() call) without
-       putting it in the normal Tab order. -->
+       script below. Starts hidden; docks to the right of the window
+       without taking focus (see openHelpOverlay()'s own comment) so the
+       notebook on the left stays live while this is open. -->
   <div id="help-overlay" class="help-overlay" hidden>
-    <div id="help-panel" class="help-panel" tabindex="-1">
+    <div id="help-panel" class="help-panel">
       <button id="help-close" class="help-close" type="button" aria-label="Close help">&times;</button>
       <h2>livesheet — keyboard reference</h2>
       <p class="help-hint">Esc to close · F1 to toggle</p>
@@ -488,7 +533,7 @@
         <tr><td><code>A:[</code></td><td>Names the matrix (only right after <code>A:=</code> with nothing else typed) — makes it a real value</td></tr>
         <tr><td><code>det(A)</code>, <code>trace(A)</code>, <code>A^T</code>, <code>A^-1</code></td><td>Determinant, trace, transpose, inverse (square matrices, except transpose)</td></tr>
         <tr><td><code>solve(expr,x)</code> / <code>solve(A,b)</code></td><td>Solve one equation for <code>x</code>, or the linear system <code>Ax=b</code></td></tr>
-        <tr><td><code>mean(A) median(A) mode(A) variance(A) stdev(A)</code></td><td>Statistics over the flattened matrix (population variance/stdev, divide-by-n; mode ties go to the smallest value)</td></tr>
+        <tr><td><code>mean(A) median(A) mode(A) variance(A) stdev(A) sum(A)</code></td><td>Statistics over the flattened matrix (population variance/stdev, divide-by-n; mode ties go to the smallest value; <code>sum</code> of an empty collection is <code>0</code>, unlike the others)</td></tr>
         <tr><td><code>min(A) max(A) range(A)</code></td><td>Extremes and <code>max-min</code> over the flattened matrix</td></tr>
         <tr><td><code>quantile(A,p) percentile(A,p)</code></td><td>Type-7 interpolated quantile (<code>p</code> in <code>[0,1]</code> / <code>[0,100]</code>)</td></tr>
         <tr><td><code>skewness(A) kurtosis(A)</code></td><td>Fisher-Pearson moments (population); <code>kurtosis</code> is excess (normal → 0)</td></tr>
@@ -6314,75 +6359,17 @@
     // Toggled by the global keydown listener's own F1/Escape check (see
     // its comment — that check runs first in the listener, ahead of
     // everything else, so Escape closing help always wins over the
-    // completion dropdown's own Escape handling further down). Opening/
-    // closing must never move the cursor or alter any line/document
-    // state, so whatever was focused beforehand (a math/graph/matrix-
-    // cell/program field, a plain pending/heading line, or nothing at
-    // all) is captured on open and restored on close — see
-    // captureFocusState()/restoreFocusState() just below.
+    // completion dropdown's own Escape handling further down). The panel
+    // docks to the right of the window (see the .help-overlay/.help-panel
+    // and body.help-open CSS above) instead of covering the notebook, and
+    // deliberately does NOT take or trap focus: the notebook stays fully
+    // live and interactive the whole time help is open (the user can
+    // click into a line and keep typing right beside the open panel), so
+    // there is nothing to capture or restore here the way an earlier
+    // focus-stealing design needed to — opening/closing only ever toggles
+    // the overlay's `hidden` attribute and body's `help-open` class, never
+    // touches `document.activeElement`.
     var helpOverlayOpen = false;
-    var helpOverlayReturnFocus = null;
-
-    // Records enough about the currently-focused element to put the
-    // cursor back exactly where it was, for either of the two shapes a
-    // focused element can have in this app:
-    //   - A MathQuill-backed field (math line, graph expression, matrix
-    //     cell, or program field) — resolveMathField() already unifies
-    //     all four into "the MathQuill field object", and simply calling
-    //     .focus() on that same object later restores its cursor to
-    //     wherever it was: MathQuill tracks cursor position internally
-    //     and independently of DOM focus, blur only hides it visually.
-    //   - A plain contenteditable line (pending or a heading) — MathQuill
-    //     isn't involved at all here, so the exact caret offset (as a
-    //     plain character count from the start of the element's text) is
-    //     saved and walked back to via a Range on close.
-    // Returns null for "nothing meaningfully focused" (e.g. document.body),
-    // which simply means closeHelpOverlay() won't try to refocus anything.
-    function captureFocusState() {
-      var active = document.activeElement;
-      if (!active) return null;
-      var field = resolveMathField(active);
-      if (field) return { kind: "mathfield", field: field };
-      if (active.isContentEditable) {
-        var offset = 0;
-        var sel = window.getSelection();
-        if (sel && sel.rangeCount > 0) {
-          var r = sel.getRangeAt(0);
-          var pre = document.createRange();
-          pre.selectNodeContents(active);
-          pre.setEnd(r.endContainer, r.endOffset);
-          offset = pre.toString().length;
-        }
-        return { kind: "contenteditable", el: active, offset: offset };
-      }
-      return null;
-    }
-
-    function restoreFocusState(state) {
-      if (!state) return;
-      if (state.kind === "mathfield") { state.field.focus(); return; }
-      // Walk the saved element's text nodes to find which one holds the
-      // saved character offset, then collapse a Range there — the DOM
-      // has no built-in "focus at character offset N" op, the same
-      // reason placeCaretAtEnd() above has to do this by hand too.
-      state.el.focus();
-      var walker = document.createTreeWalker(state.el, NodeFilter.SHOW_TEXT);
-      var remaining = state.offset, targetNode = state.el, targetOffset = 0, textNode;
-      while ((textNode = walker.nextNode())) {
-        targetNode = textNode;
-        if (remaining <= textNode.length) { targetOffset = remaining; break; }
-        remaining -= textNode.length;
-        targetOffset = textNode.length;
-      }
-      try {
-        var range = document.createRange();
-        range.setStart(targetNode, targetOffset);
-        range.collapse(true);
-        var sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-      } catch (e) { /* best-effort — worst case the element is still focused */ }
-    }
 
     function openHelpOverlay() {
       if (helpOverlayOpen) return;
@@ -6390,22 +6377,19 @@
       // stacked under/behind the help panel (see TODO/comment by
       // resetCompletion() above).
       resetCompletion();
-      helpOverlayReturnFocus = captureFocusState();
       helpOverlayOpen = true;
-      var overlay = document.getElementById("help-overlay");
-      overlay.hidden = false;
-      // Focusing the panel blurs whatever was focused before, so no stray
-      // keystroke while help is open can reach — and silently edit — the
-      // line that was being worked on.
-      document.getElementById("help-panel").focus();
+      document.getElementById("help-overlay").hidden = false;
+      // Reserves room for the dock by shrinking #notebook's own layout
+      // width (see the body.help-open CSS rule above) — a pure layout
+      // change, not a focus change.
+      document.body.classList.add("help-open");
     }
 
     function closeHelpOverlay() {
       if (!helpOverlayOpen) return;
       helpOverlayOpen = false;
       document.getElementById("help-overlay").hidden = true;
-      restoreFocusState(helpOverlayReturnFocus);
-      helpOverlayReturnFocus = null;
+      document.body.classList.remove("help-open");
     }
 
     function toggleHelpOverlay() {
@@ -6413,12 +6397,12 @@
     }
 
     document.getElementById("help-close").addEventListener("click", closeHelpOverlay);
-    // Clicking the dimmed backdrop (not the panel itself) also closes it —
-    // e.target is the backdrop only when the click didn't hit (and bubble
-    // up through) anything inside .help-panel.
-    document.getElementById("help-overlay").addEventListener("click", function (e) {
-      if (e.target.id === "help-overlay") closeHelpOverlay();
-    });
+    // No click-outside-closes handler any more: the old centered-modal
+    // design had a full-screen backdrop specifically so a click anywhere
+    // outside the panel meant "outside the modal," but the new dock has
+    // no backdrop at all — the notebook beside it is live content, not a
+    // dismiss target, so a click there must do nothing but what it
+    // ordinarily does (focus a line).
 
     // Resolves "the MathQuill field the Greek-letter shortcut below should
     // insert into" from a raw keydown event's target — the same matrix-

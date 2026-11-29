@@ -7,3 +7,4 @@
 - [Statistics Phase 1](statistics-phase1.md) — mode/min/max/range/quantile/percentile/skewness/kurtosis/sum: callStatFn2 two-arg shape, \min/\max token dispatch (not NATIVE_BUILTINS), completion-list update, sum([])=0
 - [Statistics Phase 2](statistics-phase2.md) — postfix `!` precedence level, callStatFnPair/callScalarFn2 two-arg shapes, row/col missing from completion list (found, not fixed)
 - [Common CAS functions Phase 1](common-cas-functions-phase1.md) — floor/ceil/round/mod/gcd/lcm/dot/cross/norm/identity: gcd/lcm collide with MathQuill (\gcd/\operatorname{lcm}), new requireInt/callScalarToMatrixFn, cross() column orientation
+- [CSS width-change verification](feedback_css_width_changes.md) — sweep multiple realistic widths (not one screenshot) whenever a container shrinks; caught table-layout/nowrap overflow bug in F1 dock redesign

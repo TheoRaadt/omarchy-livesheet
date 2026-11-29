@@ -77,6 +77,13 @@ bug so far).
    proof than any API return value, and is what actually catches a
    silent focus-steal if one happens anyway.
 
+   **One confirmed check doesn't cover the rest of a multi-step
+   sequence**: focus has been observed to drift away again *between*
+   two later `wtype` calls in the same verification pass, with no error
+   from either one — confirming it once right after the Alt+Tab is not
+   enough. Re-run `hyprctl activewindow -j` immediately before every
+   `wtype` call that matters, not just the first.
+
 ## The DevTools-Protocol fallback (when claude-in-chrome isn't connected)
 
 No puppeteer/playwright install needed — Node 21+ has a native
