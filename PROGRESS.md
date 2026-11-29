@@ -1622,3 +1622,66 @@ below was verified by building (`bin/build`), running the backend tests
     `permute`) and everything flagged out of scope (Gamma-function
     distributions, `normcdf`/`normpdf`, hypothesis testing, RNG,
     histograms) remain in `TODO.md`, not started.
+- **Statistical functions, Phase 2 of 2** — postfix `n!` (factorial),
+  `choose(n,k)`/`permute(n,k)` (combinations/permutations), and
+  `covariance(A,B)`/`correlation(A,B)` (population covariance/Pearson's
+  r), completing the Phase 1/2 split `TODO.md` laid out.
+  - **Factorial is postfix `!`, not a function call** — a genuine
+    product decision the user made explicitly (TODO.md had scoped
+    `factorial(n)` as a function; the user chose standard postfix
+    notation instead, matching this app's own `^T`/`^-1` postfix-on-an-
+    atom precedent). New `parseFactorial()` sits between `parseUnary()`
+    and `parseAtom()` in the precedence chain, so `!` binds tighter
+    than unary minus and `^` on either side — confirmed independently
+    by the manager via real keystrokes: `-5!=` → `-120` (confirms
+    `-(5!)`, not `(-5)!`) and `2^3!=` → `2^{3!}=64` (confirms `2^(3!)`,
+    not `(2^3)!`). Only one `!` is ever consumed; a stray second one
+    (`5!!`) surfaces as the same ordinary "trailing input" error every
+    other unsupported token already produces, rather than being
+    misread as double factorial (not implemented).
+  - **`choose`/`permute`** validate both arguments as non-negative
+    integers via a new shared `requireNonNegInt()` helper, and return
+    `0` (not an error) when `k > n` — the standard combinatorics
+    convention (confirmed: matches Python's `math.comb`/`math.perm`).
+    `choose` uses the multiplicative form (incremental product/division)
+    rather than two separate huge factorials.
+  - **`covariance`/`correlation`** needed a genuinely new two-argument
+    shape — TWO collections, not one collection plus a scalar like
+    `quantile`/`percentile`'s `callStatFn2()`. Added `callStatFnPair()`
+    (flattens both arguments) alongside a second new helper,
+    `callScalarFn2()` (flattens NEITHER — `choose`/`permute`'s `n`/`k`
+    are plain scalars), both confirmed structurally and live to flatten
+    exactly what they should and nothing else. `covariance` uses the
+    population convention (divide by `n`, consistent with existing
+    `variance`/`stdev`); `correlation` (Pearson's r) has no such
+    convention to pick, since the `n`/`n-1` factors cancel in the
+    ratio — both collections' lengths must match or a clear error is
+    thrown, and `correlation` additionally throws on zero variance
+    (undefined otherwise) rather than returning `NaN`/`Infinity`.
+  - All four new multi-letter names (`covariance`, `correlation`,
+    `choose`, `permute`) were individually checked for a MathQuill
+    `autoOperatorNames` collision — none collide, so unlike `min`/`max`
+    in Phase 1, no token-based dispatch workaround was needed for any
+    of them.
+  - **Pre-existing gap found, not fixed, flagged for a follow-up**: the
+    matrix-indexing functions `row`/`col` (shipped 2026-11-26) were
+    never added to `BUILTIN_FUNCTION_NAMES` (the inline-completion
+    candidate list) — they dispatch correctly once fully typed, they
+    just never show up in the completion dropdown while being typed, a
+    small UX inconsistency with every other literal-substring builtin.
+    A one-line fix (`names.push("row", "col")`) whenever a session is
+    next touching that list.
+  - Verified independently by the manager, not just trusting the
+    delegated report: read the full diff directly (confirmed the
+    `chooseOf`/`permuteOf` multiplicative formulas and the
+    `covarianceOf`/`correlationOf` formulas by hand), confirmed
+    `bin/test` still 7/7 and the extracted script still `node --check`-
+    clean, then independently re-verified the trickiest precedence
+    cases live via `claude-in-chrome` with real keystrokes (the `-5!`/
+    `2^3!` cases above) rather than only trusting the implementing
+    session's own (separately thorough) test suite.
+  - This closes out both phases of the statistical-functions backlog
+    item — nothing from it remains open in `TODO.md` except the
+    previously-flagged out-of-scope items (Gamma-function distributions,
+    `normcdf`/`normpdf`, hypothesis testing, RNG, histograms), which
+    were never scoped as phases to begin with.

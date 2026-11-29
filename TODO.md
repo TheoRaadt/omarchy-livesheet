@@ -9,13 +9,16 @@ enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
 Last updated: 2026-11-29. Physical units Phase 2 and the text-field
-line type shipped 2026-11-27; statistical functions Phase 1 (`mode`,
-`\min`/`\max`, `range`, `quantile`/`percentile`, `skewness`/`kurtosis`)
-shipped 2026-11-29 — see `PROGRESS.md` for all three. One real
-correctness bug was found while verifying the text-field feature
-(pre-existing, unrelated to it) and is queued below. Statistics Phase 2
-(`covariance`/`correlation`, `factorial`/`choose`/`permute`) and the
-explicitly-out-of-scope items below remain queued, not started.
+line type shipped 2026-11-27; statistical functions Phase 1 AND Phase 2
+(`mode`/`\min`/`\max`/`range`/`quantile`/`percentile`/`skewness`/
+`kurtosis`, then postfix `n!`/`choose`/`permute`/`covariance`/
+`correlation`) both shipped 2026-11-29 — see `PROGRESS.md` for all of
+it. The statistics backlog item is now fully closed except the
+explicitly-out-of-scope items below (which were never phased work to
+begin with). One real correctness bug was found while verifying the
+text-field feature (pre-existing, unrelated to it) and is queued below.
+A new research item (common CAS functions from Mathcad/Maple/Wolfram,
+IP-safe subset) was added 2026-11-29 — see below.
 
 ## Open
 
@@ -43,42 +46,12 @@ explicitly-out-of-scope items below remain queued, not started.
   repro/analysis in `.claude/agent-memory/frontend/
   collectdefinitions-equals-bug.md`.
 
-- **Statistical functions, Phase 2+ — Phase 1 shipped 2026-11-29 (see
-  `PROGRESS.md`).** Today's `mean`/`median`/`mode`/`min`/`max`/`range`/
-  `variance`/`stdev`/`quantile`/`percentile`/`skewness`/`kurtosis`
-  (`src/notebook.html:920-1046` or so, wired via the `callStatFn()`/
-  `callStatFn2()` wrappers around a single flattened collection — a
-  range variable's values or a named matrix) now cover central
-  tendency, spread, and distribution shape. What's left, still
-  grounded in actual open-source-statistics conventions (NumPy, R's
-  `stats`) rather than guessed formulas, per this project's IP-respect
-  rule: adopt the well-established, public-domain *formula*, write the
-  JS fresh from it, never copy another project's source file verbatim.
-
-  - **Phase 2 — needs a genuinely new grammar shape (two independent
-    collections, not one):**
-    - `covariance(A, B)` / `correlation(A, B)` — Pearson's r. Unlike
-      every stat function above, this takes TWO equal-length
-      collections as separate arguments, not one — `callStatFn()`'s
-      current single-collection-argument wiring doesn't fit; this
-      needs its own call-site parsing (comma-separated argument list,
-      like `solve(expr, x)`/`row(A, i)` already are) before the stats
-      logic itself is the hard part. Note: Pearson's r itself is
-      identical whether covariance/variance use population or sample
-      scaling (the `n` vs `n-1` factors cancel in the ratio) — so this
-      one has NO convention ambiguity to resolve, only the grammar
-      question above. `covariance(A, B)` alone (not wrapped into a
-      ratio) DOES need the same population-vs-sample choice as
-      variance above — use population, for the same consistency reason.
-    - `factorial(n)` / `choose(n, k)` (combinations, nCr) / `permute(n,
-      k)` (nPr) — plain integer arithmetic (iterative products, or
-      `choose` via the multiplicative formula that avoids computing a
-      huge factorial numerator/denominator separately) — deliberately
-      does NOT need the Gamma function at all for integer `n`/`k`,
-      keep it that way rather than reaching for Lanczos/Spouge
-      approximations here.
-  - **Explicitly out of scope for now (bigger, separate features, not
-    bundled into the above two phases):**
+- **Statistical functions — both phases shipped 2026-11-29 (see
+  `PROGRESS.md`).** `mean`/`median`/`mode`/`min`/`max`/`range`/
+  `variance`/`stdev`/`quantile`/`percentile`/`skewness`/`kurtosis`/
+  postfix `n!`/`choose`/`permute`/`covariance`/`correlation` are all
+  implemented. Only the items below (never phased — explicitly bigger,
+  standalone features) remain:
     - Continuous probability distributions needing the real Gamma
       function (chi-squared, Student's t, F, Beta, Gamma distributions)
       — the Gamma function itself has a well-established public-domain
@@ -115,16 +88,16 @@ explicitly-out-of-scope items below remain queued, not started.
       doesn't fit this project's existing "function call returns a
       value" shape at all) are all out of scope, not silently assumed
       in by any of the above.
-  - **Before implementing anything above**: every new multi-letter
-    name (`covariance`, `correlation`, `factorial`, `choose`, `permute`)
-    needs the same empirical MathQuill-`autoOperatorNames` collision
-    check Phase 1's own names already got (see
-    `livesheet-extend-evaluator`'s own documented gotcha — the real
-    default name table is larger than what's visible in the minified
-    source, expanded programmatically at load time) — none of these
-    five has been checked yet.
 
 ## Known rough edges (not queued, revisit only if real use asks for them)
+
+- `row`/`col` (the matrix-indexing functions, shipped 2026-11-26) were
+  never added to `BUILTIN_FUNCTION_NAMES` (the inline-completion
+  candidate list) — they dispatch correctly once fully typed, they just
+  don't show up in the completion dropdown while being typed, unlike
+  every other literal-substring builtin. A one-line fix
+  (`names.push("row", "col")`) whenever a session is next touching that
+  list. Found while verifying statistics Phase 2, unrelated to it.
 
 - A `for`'s collection field only accepts a reference to an
   already-defined range variable (`i:=1..3` then `for x in i`) — an

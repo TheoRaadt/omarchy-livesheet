@@ -5,3 +5,4 @@
 - [Text-field line type](text-fields-line-type.md) — prose + embedded live math regions: segment model, Ctrl+Shift+M, same-line variable scope, resolveMathField reuse
 - [collectDefinitions "=" bug](collectdefinitions-equals-bug.md) — PRE-EXISTING unfixed bug: a variable read back wrong if its line was ever evaluated with "=" before being referenced elsewhere
 - [Statistics Phase 1](statistics-phase1.md) — mode/min/max/range/quantile/percentile/skewness/kurtosis: callStatFn2 two-arg shape, \min/\max token dispatch (not NATIVE_BUILTINS), completion-list update
+- [Statistics Phase 2](statistics-phase2.md) — postfix `!` precedence level, callStatFnPair/callScalarFn2 two-arg shapes, row/col missing from completion list (found, not fixed)

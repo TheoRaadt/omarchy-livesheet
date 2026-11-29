@@ -466,6 +466,8 @@
         <tr><td><code>=</code></td><td>Evaluate the line</td></tr>
         <tr><td><code>e</code>, <code>Ctrl+P</code> (π)</td><td>Built-in constants — no definition needed</td></tr>
         <tr><td>Name + <code>(</code></td><td><code>sin cos tan sec csc cot</code>, their <code>arc-</code> inverses, the <code>-h</code> hyperbolic forms and their inverses, plus <code>ln</code>, <code>log</code>, <code>exp</code> — just type the name</td></tr>
+        <tr><td><code>n!</code></td><td>Postfix factorial (not a function call) — non-negative integers only; binds tighter than unary minus and <code>^</code> (<code>-5!</code> = <code>-(5!)</code>, <code>2^3!</code> = <code>2^(3!)</code>)</td></tr>
+        <tr><td><code>choose(n,k)</code> / <code>permute(n,k)</code></td><td>Combinations (<code>nCr</code>) / permutations (<code>nPr</code>) of two non-negative integers; <code>k&gt;n</code> gives <code>0</code>, not an error</td></tr>
         <tr><td><code>Ctrl+&lt;letter&gt;</code> / <code>Ctrl+Shift+&lt;letter&gt;</code></td><td>Greek letter (lower/upper) — see the table below</td></tr>
         <tr><td><code>Enter</code></td><td>New line</td></tr>
         <tr><td><code>Backspace</code></td><td>At the start of an empty line, removes it and returns to the end of the previous one</td></tr>
@@ -485,6 +487,7 @@
         <tr><td><code>min(A) max(A) range(A)</code></td><td>Extremes and <code>max-min</code> over the flattened matrix</td></tr>
         <tr><td><code>quantile(A,p) percentile(A,p)</code></td><td>Type-7 interpolated quantile (<code>p</code> in <code>[0,1]</code> / <code>[0,100]</code>)</td></tr>
         <tr><td><code>skewness(A) kurtosis(A)</code></td><td>Fisher-Pearson moments (population); <code>kurtosis</code> is excess (normal → 0)</td></tr>
+        <tr><td><code>covariance(A,B) correlation(A,B)</code></td><td>Population covariance / Pearson's r over two equal-length collections (mismatched length errors)</td></tr>
         <tr><td><code>A_{i,j}</code> / <code>A_i</code></td><td>Scalar element at row <code>i</code>, column <code>j</code> (1-indexed); <code>A_i</code> for a single row/column</td></tr>
         <tr><td><code>row(A,i)</code> / <code>col(A,j)</code></td><td>New matrix: just that row/column of <code>A</code> (1-indexed)</td></tr>
       </table>
@@ -1040,6 +1043,77 @@
       var sum = 0;
       for (var i = 0; i < list.length; i++) { var d = list[i] - m; sum += d * d * d * d; }
       return (sum / list.length) / (sd * sd * sd * sd) - 3;
+    }
+    // covariance(A, B) / correlation(A, B) — TODO.md's "statistical
+    // functions" Phase 2. Unlike every stat function above, these take
+    // TWO equal-length collections (see callStatFnPair() below, the
+    // two-collection counterpart of callStatFn2()'s one-collection-plus-
+    // scalar shape). covariance uses the POPULATION convention (divide
+    // by n, not n-1) — same consistency reasoning as varianceOf() above.
+    // correlation (Pearson's r) is scale-invariant to that choice (the
+    // n/n-1 factors cancel in the ratio), so it has no such convention
+    // to pick — see TODO.md's own note on this.
+    function covarianceOf(a, b) {
+      if (a.length !== b.length) throw new Error("covariance: collections must be the same length");
+      if (a.length === 0) throw new Error("covariance: empty collection");
+      var ma = meanOf(a), mb = meanOf(b), sum = 0;
+      for (var i = 0; i < a.length; i++) sum += (a[i] - ma) * (b[i] - mb);
+      return sum / a.length;
+    }
+    function correlationOf(a, b) {
+      if (a.length !== b.length) throw new Error("correlation: collections must be the same length");
+      var sdA = stdevOf(a), sdB = stdevOf(b);
+      if (sdA === 0 || sdB === 0) throw new Error("correlation: zero variance, correlation is undefined");
+      return covarianceOf(a, b) / (sdA * sdB);
+    }
+    // Shared integer-arity check for factorial/choose/permute below: `x`
+    // must be a finite number within 1e-9 of a non-negative integer (the
+    // same tolerance checkMatrixIndex() above already uses for "close
+    // enough to exact" floating-point comparisons), and not a matrix or
+    // physical-quantity value (neither makes sense as "a count"). Returns
+    // the rounded integer, or throws a clear, label-specific error.
+    function requireNonNegInt(x, label) {
+      if (isMatrixValue(x) || isQuantityValue(x)) throw new Error(label + ": requires a non-negative integer, not a matrix or quantity");
+      if (typeof x !== "number" || !isFinite(x)) throw new Error(label + ": requires a non-negative integer");
+      var rounded = Math.round(x);
+      if (Math.abs(x - rounded) > 1e-9 || rounded < 0) throw new Error(label + ": requires a non-negative integer");
+      return rounded;
+    }
+    // Postfix "!" (TODO.md's "statistical functions" Phase 2 — the user
+    // chose postfix notation over a factorial(n) function call, matching
+    // standard math notation and this app's own ^T/^-1 postfix-on-an-atom
+    // precedent). No artificial upper bound — a large n overflows to
+    // Infinity the same way ^/\exp etc. already do, uncapped.
+    function factorialOf(n) {
+      var k = requireNonNegInt(n, "factorial");
+      var result = 1;
+      for (var i = 2; i <= k; i++) result *= i;
+      return result;
+    }
+    // choose(n, k) (combinations, nCr) — the multiplicative form (building
+    // up the product incrementally, dividing as it goes) rather than two
+    // separate huge factorials, per TODO.md's own note. k > n is a valid,
+    // well-defined case (0), not an error — standard combinatorics
+    // convention (matches Python's math.comb). The running product is
+    // mathematically guaranteed to be an integer at every step; the final
+    // Math.round() is just a safety net against float drift from the
+    // incremental division, not evidence the math itself is approximate.
+    function chooseOf(n, k) {
+      var nn = requireNonNegInt(n, "choose"), kk = requireNonNegInt(k, "choose");
+      if (kk > nn) return 0;
+      var result = 1;
+      for (var i = 0; i < kk; i++) result = result * (nn - i) / (i + 1);
+      return Math.round(result);
+    }
+    // permute(n, k) (permutations, nPr) — plain product, no division
+    // needed so no float-drift rounding is needed either. Same k > n -> 0
+    // convention as choose() above.
+    function permuteOf(n, k) {
+      var nn = requireNonNegInt(n, "permute"), kk = requireNonNegInt(k, "permute");
+      if (kk > nn) return 0;
+      var result = 1;
+      for (var i = 0; i < kk; i++) result *= (nn - i);
+      return result;
     }
 
     // Ctrl+<letter> (lowercase) / Ctrl+Shift+<letter> (uppercase) insert a
@@ -1800,6 +1874,33 @@
         if (usesLeft) eat("\\right)"); else eat(")");
         return fn(flattenCollection(arg), p);
       }
+      // Shared by covariance()/correlation(): the two-COLLECTION
+      // counterpart of callStatFn2() above — TWO collection arguments
+      // (each flattened via flattenCollection(), same as callStatFn()'s
+      // single one), not a collection plus a scalar p.
+      function callStatFnPair(fn) {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft && !eat("(")) throw new Error("expected ( after function name");
+        var a = parseExpr();
+        if (!eat(",")) throw new Error("expected , between arguments");
+        var b = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+        return fn(flattenCollection(a), flattenCollection(b));
+      }
+      // Shared by choose()/permute(): the plain-SCALAR counterpart of
+      // callStatFn2() above — both arguments are evaluated as ordinary
+      // scalar sub-expressions via parseExpr(), with NO
+      // flattenCollection() on either side (n and k are numbers, not
+      // collections, unlike every other two-argument stat call above).
+      function callScalarFn2(fn) {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft && !eat("(")) throw new Error("expected ( after function name");
+        var n = parseExpr();
+        if (!eat(",")) throw new Error("expected , between arguments");
+        var k = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+        return fn(n, k);
+      }
       // Captures the raw, unevaluated text of one solve(...) argument —
       // up to the next top-level "," or the call's own closing paren,
       // tracking (), {}, and \left(/\right) depth so a nested comma or
@@ -1953,7 +2054,27 @@
       function parseUnary() {
         if (eat("-")) return broadcastUnary(parseUnary(), function (x) { return -x; });
         if (eat("+")) return parseUnary();
-        return parseAtom();
+        return parseFactorial();
+      }
+      // Postfix "!" (TODO.md's "statistical functions" Phase 2 — factorial
+      // is postfix notation on an atom, not a function call, per the
+      // user's explicit choice; see factorialOf()'s own comment above).
+      // Sits between parseUnary() and parseAtom() in the precedence
+      // chain, so "!" binds TIGHTER than unary minus and tighter than "^"
+      // on either side of it: "-5!" parses as "-(5!)" (this function
+      // resolves "5!" before parseUnary's own leading "-" ever wraps it),
+      // and "2^3!" parses as "2^(3!)" (the exponent's own parseUnary()
+      // call in parsePow() resolves "3!" before "^" combines it with the
+      // base) — the standard mathematical reading, confirmed live. Only
+      // ONE "!" is ever consumed (no loop) — double factorial ("n!!") is
+      // a different, unimplemented operator; a stray second "!" is left
+      // for parseTerm's implicit-multiplication lookahead to reject (it
+      // doesn't match "!"), surfacing as the same ordinary "trailing
+      // input" error every other unsupported trailing token already does.
+      function parseFactorial() {
+        var v = parseAtom();
+        if (eat("!")) return factorialOf(v);
+        return v;
       }
       // The tightest-binding level: the actual values and function-like
       // forms everything above combines — a number, a single-letter
@@ -2182,6 +2303,34 @@
         if (src.startsWith("kurtosis", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
           pos += 8;
           return callStatFn(kurtosisOf);
+        }
+        // covariance(A, B) / correlation(A, B) / choose(n, k) / permute(n,
+        // k) — TODO.md's "statistical functions" Phase 2. Checked
+        // empirically the same way as every multi-letter builtin above (a
+        // throwaway MathField, typing each name followed by "(" and
+        // reading back .latex()): none of the four collide with
+        // MathQuill's native autoOperatorNames table (all four come back
+        // as plain typed letters, unlike "min"/"max" above). covariance/
+        // correlation take TWO collections (callStatFnPair(), the
+        // two-collection counterpart of callStatFn2() above — see its own
+        // comment); choose/permute take two plain SCALARS, not
+        // collections, via callScalarFn2() (no flattenCollection() at all
+        // — see its own comment).
+        if (src.startsWith("covariance", pos) && (src.startsWith("(", pos + 10) || src.startsWith("\\left(", pos + 10))) {
+          pos += 10;
+          return callStatFnPair(covarianceOf);
+        }
+        if (src.startsWith("correlation", pos) && (src.startsWith("(", pos + 11) || src.startsWith("\\left(", pos + 11))) {
+          pos += 11;
+          return callStatFnPair(correlationOf);
+        }
+        if (src.startsWith("choose", pos) && (src.startsWith("(", pos + 6) || src.startsWith("\\left(", pos + 6))) {
+          pos += 6;
+          return callScalarFn2(chooseOf);
+        }
+        if (src.startsWith("permute", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
+          pos += 7;
+          return callScalarFn2(permuteOf);
         }
         // row(M, i) / col(M, j) — TODO.md's matrix-indexing item. Checked
         // empirically the same way as trace/solve/mean/etc. above (a
@@ -5736,8 +5885,9 @@
     // branch in parseAtom rather than living in the NATIVE_BUILTINS table,
     // so it's added explicitly here), every WRAPPED_BUILTINS key, and the
     // literal-substring-gated-on-"(" names (trace/solve/mean/median/
-    // variance/stdev/mode/range/quantile/percentile/skewness/kurtosis)
-    // that aren't in MathQuill's own table at all — see
+    // variance/stdev/mode/range/quantile/percentile/skewness/kurtosis/
+    // covariance/correlation/choose/permute) that aren't in MathQuill's
+    // own table at all — see
     // PROGRESS.md's matrix-functions/statistical-functions entries for why
     // those specific names are exactly the ones worth completing: they
     // render as plain, unconfirmed italic letters with no visual feedback
@@ -5757,7 +5907,8 @@
       for (var k in WRAPPED_BUILTINS) names.push(k);
       names.push(
         "trace", "solve", "mean", "median", "variance", "stdev",
-        "mode", "min", "max", "range", "quantile", "percentile", "skewness", "kurtosis"
+        "mode", "min", "max", "range", "quantile", "percentile", "skewness", "kurtosis",
+        "covariance", "correlation", "choose", "permute"
       );
       return names;
     })();

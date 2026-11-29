@@ -68,6 +68,17 @@ Inside a math field:
   `sin(i)` with a range variable `i` defined broadcasts the same way any
   other operator does, e.g. `= 0, 0.841471, 0.909297, 0.14112` for
   `i := 0…3`
+- `!` right after a number is **postfix factorial** (not a function
+  call, matching standard math notation and this app's own `^T`/`^-1`
+  postfix-on-an-atom convention for matrices) — `5!` followed by `=`
+  gives `= 120`. Binds tighter than unary minus and `^` on either side:
+  `-5!` is `-(5!)` (`= -120`, not `(-5)!`, which would error — factorial
+  requires a non-negative integer), and `2^3!` is `2^(3!)` (`= 64`, not
+  `(2^3)!`). `choose(n, k)` (combinations, `nCr`) and `permute(n, k)`
+  (permutations, `nPr`) take two plain non-negative integers; `k > n`
+  returns `0` rather than erroring (the standard convention, matching
+  Python's `math.comb`/`math.perm`), e.g. `choose(5,2)=` gives `= 10`
+  and `permute(5,2)=` gives `= 20`
 - `Ctrl+<letter>` / `Ctrl+Shift+<letter>` insert a lowercase/uppercase
   Greek letter (Mathcad's own convention — see the Shortcuts table
   below for the full mapping), usable as an ordinary variable name,
@@ -129,6 +140,13 @@ a **named matrix** is a real value later lines can use:
   sample-size-adjusted correction Excel/SPSS/Minitab apply — and
   `kurtosis` is *excess* kurtosis (normal distribution → 0, matching
   SciPy/pandas's default, not raw kurtosis's → 3)
+- `covariance(A, B)` (population, divide-by-`n`, same convention as
+  `variance` above) and `correlation(A, B)` (Pearson's r) take TWO
+  equal-length collections — a mismatched length is a clear error, not
+  a silent truncation to the shorter one. `correlation` is unaffected
+  by the population-vs-sample choice (those factors cancel in the
+  ratio); either throws if either collection has zero variance
+  (undefined correlation)
 - `A_{i,j}` (typed as a subscript) is the scalar element at row `i`,
   column `j`, 1-indexed; `A_i` is the `i`-th element when `A` is a
   single row or column (an error otherwise, telling you to use
