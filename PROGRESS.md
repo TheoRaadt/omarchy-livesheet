@@ -1680,11 +1680,60 @@ below was verified by building (`bin/build`), running the backend tests
     cases live via `claude-in-chrome` with real keystrokes (the `-5!`/
     `2^3!` cases above) rather than only trusting the implementing
     session's own (separately thorough) test suite.
-  - This closes out both phases of the statistical-functions backlog
-    item — nothing from it remains open in `TODO.md` except the
-    previously-flagged out-of-scope items (Gamma-function distributions,
-    `normcdf`/`normpdf`, hypothesis testing, RNG, histograms), which
-    were never scoped as phases to begin with.
+  - This closes out Phases 1/2 of the statistical-functions backlog
+    item. Phase 3 (`normpdf`/`normcdf`) followed separately — see below
+    — leaving only the previously-flagged out-of-scope items
+    (Gamma-function distributions, a general `normcdf(x,mu,sigma)`,
+    hypothesis testing, RNG, histograms) open in `TODO.md`.
+- **Statistical functions, Phase 3 — `normpdf(x)`/`normcdf(x)` for the
+  STANDARD normal distribution** (mean 0, stdev 1 — a general
+  `normcdf(x, mu, sigma)` taking distribution parameters is left as an
+  easy, unstarted follow-on, not done here). Flagged separately from
+  Phases 1/2 in `TODO.md` because it's the first evaluator feature
+  needing a numerical *approximation* rather than an exact closed-form
+  calculation.
+  - `normpdf(x)` is an exact closed form, `(1/√(2π))·e^(-x²/2)` — no
+    approximation needed. `normcdf(x) = Φ(x) = ½(1+erf(x/√2))` needs
+    `erf`, which has no exact closed form; implemented via the
+    Abramowitz & Stegun formula 7.1.26 (US NBS/NIST "Handbook of
+    Mathematical Functions" — genuinely public domain as a US
+    government publication, accurate to ~1.5×10⁻⁷). Per this project's
+    IP policy, the coefficients/formula were transcribed fresh from the
+    published source rather than copied from any existing JS `erf`
+    implementation (`gamma.js`, `mathjs`, Stack Overflow snippets,
+    etc.). `erf` itself (`erfApprox()`) is an internal helper only, not
+    exposed as its own callable builtin.
+  - Both are literal-substring-matched names gated on an immediately-
+    following `(`, same tier as `trace`/`solve`/`mean` above — neither
+    collides with MathQuill's native `autoOperatorNames` table (checked
+    empirically, same method as every other such claim in this file).
+    Routed through `callBuiltin()` (the plain-scalar/`broadcastUnary()`
+    shape `sin`/`ln`/`floor` use), not `callStatFn()` (the collection-
+    reducing shape every other stat function uses) — each takes one
+    scalar `x`, not a collection. Both names were added to
+    `BUILTIN_FUNCTION_NAMES` (the inline-completion list) at the same
+    time they were implemented, avoiding a repeat of the `row`/`col`
+    completion-list omission noted elsewhere in this file.
+  - Verified with a Node-level check of `erfApprox`/`normalPdfOf`/
+    `normalCdfOf` copied verbatim out of the file: `normcdf(0)=0.5`,
+    `normcdf(1.96)≈0.975`, several more values against standard normal
+    tables, `normpdf(0)≈0.3989423`, `normpdf(1)≈0.2419707`, `normcdf`'s
+    oddness (`F(-x)=1-F(x)`) and `normpdf`'s evenness, and monotonicity/
+    bounds sanity across `x∈[-5,5]`. Also verified live (headless
+    Chromium over the DevTools Protocol, `claude-in-chrome` not
+    connected in that environment): `normpdf(0)→0.398942`,
+    `normcdf(0)→0.5`, `normcdf(1.96)→0.975002`, `normcdf(-1)→0.158655`,
+    `normpdf(-1)→0.241971`, all matching the Node-level check; range-
+    variable broadcasting confirmed (`normcdf(i)` over `i:=0…3` →
+    `0.5, 0.841345, 0.97725, 0.99865`); regression-checked `sin(0)=0`
+    and `mean(i)` over the same range still work unchanged. `bin/build`/
+    `bin/test` clean, 7/7. Independently re-verified by the manager:
+    read the full diff directly (confirmed the `erfApprox` coefficients
+    match the published A&S 7.1.26 formula, and the `norm(` dispatch
+    just above can't collide since it requires `(` immediately after
+    "norm", which `normcdf(`/`normpdf(` never satisfy), then
+    independently re-ran `bin/build`/`bin/test` (clean, 7/7) rather than
+    only trusting the implementing session's own report.
 - **Common CAS functions from Mathcad/Maple/Wolfram, Phase 1 of 2** —
   `floor(x)`/`ceil(x)`/`round(x)`, `mod(a,b)`, `gcd(a,b)`/`lcm(a,b)`,
   `dot(A,B)`/`cross(A,B)`/`norm(A)`, and `identity(n)`, per the research

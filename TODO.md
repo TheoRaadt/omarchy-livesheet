@@ -11,9 +11,10 @@ to re-derive decisions already made.
 Last updated: 2026-11-29. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
-`identity`/`rank`/`eigenvals`), and the pre-existing `=`-readback bug
-are all shipped/fixed — see `PROGRESS.md` for all of it. Both the
-statistics and common-CAS-functions backlog items are now fully closed
+`identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
+Phase 3, and the pre-existing `=`-readback bug are all shipped/fixed —
+see `PROGRESS.md` for all of it. The statistics backlog item (including
+its Phase 3) and common-CAS-functions backlog item are now fully closed
 except their always-out-of-scope items below (never phases to begin
 with). A new `debugger` subagent was also added this session
 (`.claude/agents/debugger.md`) for future bug/crash diagnosis, separate
@@ -22,12 +23,15 @@ beyond the always-out-of-scope notes and the small known rough edges.
 
 ## Open
 
-- **Statistical functions — both phases shipped 2026-11-29 (see
+- **Statistical functions — all three phases shipped (see
   `PROGRESS.md`).** `mean`/`median`/`mode`/`min`/`max`/`range`/
   `variance`/`stdev`/`quantile`/`percentile`/`skewness`/`kurtosis`/
-  postfix `n!`/`choose`/`permute`/`covariance`/`correlation` are all
-  implemented. Only the items below (never phased — explicitly bigger,
-  standalone features) remain:
+  postfix `n!`/`choose`/`permute`/`covariance`/`correlation` (phases 1-2,
+  shipped 2026-11-29), and `normpdf(x)`/`normcdf(x)` for the STANDARD
+  normal distribution (phase 3, shipped 2026-11-29 — exact closed form
+  for `normpdf`, the Abramowitz & Stegun 7.1.26 public-domain `erf`
+  approximation for `normcdf`). Only the items below (never phased —
+  explicitly bigger, standalone features) remain:
     - Continuous probability distributions needing the real Gamma
       function (chi-squared, Student's t, F, Beta, Gamma distributions)
       — the Gamma function itself has a well-established public-domain
@@ -41,21 +45,11 @@ beyond the always-out-of-scope notes and the small known rough edges.
       whole new category of special-function machinery this project
       has no precedent for — a standalone design decision, not a
       drive-by addition to a stats phase.
-    - The normal distribution's CDF specifically is more tractable
-      without the full Gamma machinery: `Φ(x) = ½(1 + erf(x/√2))`,
-      and `erf` has a simple, public-domain closed-form approximation
-      (Abramowitz & Stegun 7.1.26, from the US NIST/NBS "Handbook of
-      Mathematical Functions" — genuinely public domain as a US
-      government publication, not merely "open source," and accurate
-      to ~1.5×10⁻⁷). This is plausibly its own small, self-contained
-      Phase 3 (`normcdf(x)`/`normpdf(x)` for the STANDARD normal only,
-      `z` already standardized — a general `normcdf(x, mu, sigma)`
-      taking distribution parameters is an easy follow-on once the
-      standard form exists) — flagged separately from Phase 1/2 above
-      because it's the first evaluator feature needing a numerical
-      approximation formula rather than an exact closed-form
-      calculation, which is a different kind of risk (approximation
-      error) worth a deliberate decision, not folded in silently.
+    - A general `normcdf(x, mu, sigma)` taking distribution parameters
+      (rather than requiring the caller to pre-standardize `z`
+      themselves) was left as an easy, still-unstarted follow-on to the
+      standard-normal form shipped above — not done, not required by
+      the item above.
     - Hypothesis testing (t-tests, p-values, confidence intervals),
       random number generation (livesheet's evaluator has no concept of
       randomness/non-determinism anywhere today — a real product

@@ -472,6 +472,7 @@
         <tr><td><code>round(x)</code></td><td>Round-half-away-from-zero (symmetric) — <code>round(-2.5)=-3</code>, not JS's native <code>-2</code></td></tr>
         <tr><td><code>mod(a,b)</code></td><td>True mathematical modulo (result's sign matches <code>b</code>) — <code>mod(-7,4)=1</code>, not JS's native <code>-3</code></td></tr>
         <tr><td><code>gcd(a,b)</code> / <code>lcm(a,b)</code></td><td>Any two integers (negative allowed); absolute-value convention — never a negative result</td></tr>
+        <tr><td><code>normpdf(x)</code> / <code>normcdf(x)</code></td><td>Standard normal (mean 0, stdev 1) density / cumulative distribution at <code>x</code></td></tr>
         <tr><td><code>Ctrl+&lt;letter&gt;</code> / <code>Ctrl+Shift+&lt;letter&gt;</code></td><td>Greek letter (lower/upper) — see the table below</td></tr>
         <tr><td><code>Enter</code></td><td>New line</td></tr>
         <tr><td><code>Backspace</code></td><td>At the start of an empty line, removes it and returns to the end of the previous one</td></tr>
@@ -1229,6 +1230,46 @@
         rows.push(row);
       }
       return makeMatrix(rows);
+    }
+    // erf(x) — Gauss error function, needed only internally by
+    // normalCdfOf() below (never exposed as its own callable builtin — see
+    // TODO.md's own phasing). No exact closed form exists, so this uses
+    // the Abramowitz & Stegun approximation 7.1.26 (A&S, "Handbook of
+    // Mathematical Functions", a US NBS/NIST publication and so genuinely
+    // public domain) — max error ~1.5e-7. Coefficients/formula written
+    // fresh from the published source, not copied from any existing JS
+    // erf implementation (gamma.js, mathjs, Stack Overflow snippets,
+    // etc.) — see CLAUDE.md's "Intellectual property" section. The
+    // published formula is single-sided (x >= 0); erf's own oddness
+    // (erf(-x) = -erf(x)) is what extends it to negative x here.
+    function erfApprox(x) {
+      var sign = x < 0 ? -1 : 1;
+      var ax = Math.abs(x);
+      var a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741,
+          a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
+      var t = 1 / (1 + p * ax);
+      var poly = ((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t;
+      var y = 1 - poly * Math.exp(-ax * ax);
+      return sign * y;
+    }
+    // normpdf(x) / normcdf(x) — TODO.md's "standard normal distribution"
+    // item, STANDARD normal only (mean 0, stdev 1); a general
+    // normcdf(x, mu, sigma) with distribution parameters is explicitly
+    // out of scope for this phase (see TODO.md's own phasing). normpdf is
+    // the exact closed form (1/sqrt(2*pi))*e^(-x^2/2) — no approximation
+    // needed. normcdf is Phi(x) = (1/2)*(1+erf(x/sqrt(2))), via
+    // erfApprox() above since erf itself has no exact closed form. Both
+    // are plain scalar functions, called directly as callBuiltin()'s
+    // `fn` argument (same shape as floor/ceil above) so they broadcast
+    // over a range variable via broadcastUnary() the same way every
+    // other transcendental builtin here does — see parseAtom's own
+    // dispatch just below for why this is callBuiltin(), not
+    // callStatFn(): each takes one scalar x, not a collection to reduce.
+    function normalPdfOf(x) {
+      return Math.exp(-(x * x) / 2) / Math.sqrt(2 * Math.PI);
+    }
+    function normalCdfOf(x) {
+      return 0.5 * (1 + erfApprox(x / Math.SQRT2));
     }
 
     // Ctrl+<letter> (lowercase) / Ctrl+Shift+<letter> (uppercase) insert a
@@ -2690,6 +2731,29 @@
         if (src.startsWith("eigenvals", pos) && (src.startsWith("(", pos + 9) || src.startsWith("\\left(", pos + 9))) {
           pos += 9;
           return callMatrixFn(eigenvalsOf);
+        }
+        // normpdf(x) / normcdf(x) — TODO.md's "standard normal
+        // distribution" item. Checked empirically the same way as every
+        // other multi-letter builtin above (a throwaway MathField, typing
+        // each name followed by "(" and reading back .latex()): neither
+        // collides with MathQuill's native autoOperatorNames table (both
+        // come back as plain typed letters, "normpdf\left(\right)"/
+        // "normcdf\left(\right)", not a recognized command). Also safe
+        // against the "norm" check just above regardless of ordering:
+        // that check's own gate requires a "(" immediately after "norm",
+        // which "normcdf("/"normpdf(" never satisfy (the next character
+        // is "c"/"p", not "("). Each takes a single scalar x (NOT a
+        // collection) and goes through callBuiltin()/broadcastUnary() —
+        // the same shape floor/ceil/sin/ln above use, not callStatFn()'s
+        // collection-reducing shape every other stat function on this
+        // page uses.
+        if (src.startsWith("normpdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
+          pos += 7;
+          return callBuiltin(normalPdfOf);
+        }
+        if (src.startsWith("normcdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
+          pos += 7;
+          return callBuiltin(normalCdfOf);
         }
         // Multi-letter unit symbols (kg, mol, cd, Pa, Hz — see the units
         // database above): checked as a literal substring match, same
@@ -6411,7 +6475,12 @@
         // substring names, same tier as floor/mean/trace/etc. above —
         // checked empirically, neither collides with MathQuill's native
         // autoOperatorNames table (unlike min/max/det/gcd above).
-        "rank", "eigenvals"
+        "rank", "eigenvals",
+        // "standard normal distribution" item. Plain literal-substring
+        // names, same tier as floor/mean/trace/etc. above — checked
+        // empirically, neither collides with MathQuill's native
+        // autoOperatorNames table.
+        "normpdf", "normcdf"
       );
       return names;
     })();
