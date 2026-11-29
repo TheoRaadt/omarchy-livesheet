@@ -79,6 +79,17 @@ Inside a math field:
   returns `0` rather than erroring (the standard convention, matching
   Python's `math.comb`/`math.perm`), e.g. `choose(5,2)=` gives `= 10`
   and `permute(5,2)=` gives `= 20`
+- `floor(x)` / `ceil(x)` round down/up to the nearest integer.
+  `round(x)` is **round-half-away-from-zero** (symmetric), a deliberate
+  choice over JS's own native rounding, which rounds `.5` toward
+  `+Infinity` and would otherwise give the surprising `round(-2.5) = -2`
+  — this app gives `round(-2.5) = -3` instead, matching ordinary
+  calculator/common-sense rounding. `mod(a, b)` is **true mathematical
+  modulo** (the result's sign always matches the divisor `b`), not JS's
+  native `%` (whose result's sign matches the dividend `a`) — e.g.
+  `mod(-7,4) = 1`, not `-3`. `gcd(a, b)` / `lcm(a, b)` take any two
+  integers (negative allowed) and use the standard absolute-value
+  convention — e.g. `gcd(-12,18) = 6`, never a negative result
 - `Ctrl+<letter>` / `Ctrl+Shift+<letter>` insert a lowercase/uppercase
   Greek letter (Mathcad's own convention — see the Shortcuts table
   below for the full mapping), usable as an ordinary variable name,
@@ -154,6 +165,17 @@ a **named matrix** is a real value later lines can use:
 - `row(A, i)` / `col(A, j)` return a new matrix — just that row or
   column of `A`, 1-indexed — e.g. to sum a matrix's second row via a
   program block's `for` loop: `for x \in row(A,2)`
+- `dot(A, B)` is the dot product of two equal-length vectors (a
+  mismatched length is a clear error, same convention `covariance`/
+  `correlation` use). `cross(A, B)` is the 3D cross product, defined
+  only for exactly 3-element vectors (any other length errors rather
+  than generalizing to a different dimension) — returns a new 3×1
+  column matrix, same orientation `col()` already uses for a single
+  column. `norm(A)` is a vector's Euclidean norm/magnitude
+  (`sqrt(dot(A,A))`); v1 is vectors only, not a general matrix
+  (Frobenius) norm
+- `identity(n)` returns a new `n`×`n` identity matrix; `n` must be a
+  positive integer
 - A result that's itself a matrix (`A^T`, `solve(A,b)`, `row(A,i)`, ...)
   displays as a real typeset matrix next to the `=`, not a flat list
 

@@ -1685,3 +1685,66 @@ below was verified by building (`bin/build`), running the backend tests
     previously-flagged out-of-scope items (Gamma-function distributions,
     `normcdf`/`normpdf`, hypothesis testing, RNG, histograms), which
     were never scoped as phases to begin with.
+- **Common CAS functions from Mathcad/Maple/Wolfram, Phase 1 of 2** —
+  `floor(x)`/`ceil(x)`/`round(x)`, `mod(a,b)`, `gcd(a,b)`/`lcm(a,b)`,
+  `dot(A,B)`/`cross(A,B)`/`norm(A)`, and `identity(n)`, per the research
+  already committed to `TODO.md` (web-grounded against PTC's own docs,
+  not guessed, and scoped against this project's IP-respect rule to use
+  generic terminology shared across all three systems rather than any
+  one vendor's distinctive naming/branding).
+  - **`round`/`mod` conventions, both deliberate departures from JS's
+    own native operators** (consistent with this session's established
+    practice of resolving — not leaving ambiguous — every convention
+    choice): `round` is round-HALF-AWAY-FROM-ZERO (symmetric), not JS's
+    `Math.round` (which rounds `.5` toward `+Infinity`, giving the
+    surprising `Math.round(-2.5) = -2`); `mod` is TRUE mathematical
+    modulo (result's sign matches the divisor), not JS's `%` (whose
+    result's sign matches the dividend) — confirmed independently by
+    the manager via real keystrokes: `round(-2.5)=-3`, `mod(-7,4)=1`.
+  - **`gcd`/`lcm` turned out to collide with MathQuill's native
+    `autoOperatorNames` table** — the one real finding of this phase.
+    `gcd` auto-tokenizes to the real LaTeX macro `\gcd` (same tier as
+    `\det`/`\sin` — `\gcd` is in fact a standard LaTeX math operator
+    name, confirmed consistent with general LaTeX convention, not
+    something MathQuill invented); `lcm` auto-tokenizes to the wrapped
+    `\operatorname{lcm}` form (same tier as `sech`/`csch`). Both needed
+    their own dispatch rather than the plain literal-substring match
+    every other name in this phase uses. Confirmed independently by the
+    manager via a visual tell beyond just `.latex()` readback:
+    `gcd`/`lcm` render in upright roman font (MathQuill's signature for
+    an auto-recognized operator name, same as `\sin`/`\det`/`min`/
+    `max`), while `round`/`mod` (confirmed clean) render in italic —
+    the same visual-confirmation technique used for `min`/`max` back in
+    statistics Phase 1.
+  - `floor`/`ceil`/`round` were specifically checked against MathQuill's
+    OWN native `\lfloor`/`\rfloor`/`\lceil`/`\rceil` DELIMITER rendering
+    (a different mechanism — typesetting an already-computed value, the
+    same way `|x|` renders absolute value) before assuming they were
+    clean — confirmed no collision with that either.
+  - **`cross(A,B)`** returns a new 3×1 COLUMN matrix (not a row),
+    matching `col()`'s own existing single-column convention — verified
+    both by reading the code (`makeMatrix(r.map(v => [v]))`) and live:
+    `cross([1;2;3], [4;5;6])` gave `[-3;6;-3]`, hand-checked correct
+    against the standard cross-product formula.
+  - New shared call-shape helper: `callScalarToMatrixFn()` for
+    `identity(n)` — one plain scalar in, a brand-new matrix out, a
+    shape distinct from every prior helper (`callBuiltin` is scalar-in/
+    scalar-out, `callStatFn` is collection-in/scalar-out).
+  - Verified independently by the manager, not just trusting the
+    delegated report: read the full diff directly (confirmed the
+    `gcdOf`/`lcmOf`/`crossOf`/`normOf`/`identityOf` formulas by hand),
+    confirmed `bin/test` still 7/7 and the extracted script still
+    `node --check`-clean, then independently re-verified live via
+    `claude-in-chrome` with real keystrokes: `round(-2.5)=-3`,
+    `mod(-7,4)=1`, `gcd(-12,18)=6`, `lcm(4,6)=12` (plus the upright-vs-
+    italic rendering tell above), `dot([1;2;3],[4;5;6])=32`,
+    `cross([1;2;3],[4;5;6])=[-3;6;-3]`, `norm([1;2;3])=3.741657`
+    (= `sqrt(14)`), and `identity(3)` producing a correct real 3×3
+    identity matrix.
+  - **Phase 2** (`rank(M)`, `eigenvals(M)` — both need new numerical-
+    algorithm machinery this project doesn't have yet) and everything
+    flagged explicitly out of scope (Bessel/wavelet/Fourier/finance
+    functions, curve fitting, differential-equation solvers, complex
+    numbers, symbolic limits/series, general polynomial root-finding,
+    matching Maple's/Mathematica's full symbolic-simplification depth)
+    remain in `TODO.md`, not started.

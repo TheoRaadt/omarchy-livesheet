@@ -6,3 +6,4 @@
 - [collectDefinitions "=" bug](collectdefinitions-equals-bug.md) — PRE-EXISTING unfixed bug: a variable read back wrong if its line was ever evaluated with "=" before being referenced elsewhere
 - [Statistics Phase 1](statistics-phase1.md) — mode/min/max/range/quantile/percentile/skewness/kurtosis: callStatFn2 two-arg shape, \min/\max token dispatch (not NATIVE_BUILTINS), completion-list update
 - [Statistics Phase 2](statistics-phase2.md) — postfix `!` precedence level, callStatFnPair/callScalarFn2 two-arg shapes, row/col missing from completion list (found, not fixed)
+- [Common CAS functions Phase 1](common-cas-functions-phase1.md) — floor/ceil/round/mod/gcd/lcm/dot/cross/norm/identity: gcd/lcm collide with MathQuill (\gcd/\operatorname{lcm}), new requireInt/callScalarToMatrixFn, cross() column orientation
