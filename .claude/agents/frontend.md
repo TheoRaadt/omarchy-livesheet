@@ -898,3 +898,47 @@ the ones below already were.
      the viewport-set, navigate, and all measurements that depend on a
      specific window size within the SAME CDP session/script, not
      split across separate script invocations against the same tab.
+- **2026-11-30** — Built the general SI-prefix system for units
+  (`n`/`u`/`\mu`/`m`/`c`/`k`/`M`/`G` composing with any `UNIT_TABLE`
+  base, e.g. `kN`/`kPa`/`MHz`/`ns`/`uF`/`mN`). Two findings only live
+  (not Node-level) testing caught:
+  1. **MathQuill's `.latex()` inserts a literal space after a typed
+     `\mu` when the very next character is another letter** — typing
+     `Ctrl+M` then `F` gives the LaTeX string `"\mu F"`, NOT `"\muF"`.
+     This is the standard LaTeX command-name-disambiguation convention
+     (a bare letter right after a letter-named command could extend
+     the command name), but it was invisible from reading the code or
+     the Node-level test (which builds LaTeX strings by hand and so
+     never exercises what MathQuill itself actually emits for this
+     specific keystroke sequence). A naive `prefixToken +
+     baseSymbol.length` adjacency check silently never matches live
+     typed input — exactly the kind of gap `livesheet-live-verify`
+     exists to catch, and it did: the Node suite passed throughout
+     while the live `\mu F=` case produced no quantity result at all,
+     caught immediately on the first live check specifically because
+     `\mu` was tested as a real `Ctrl+M` keydown dispatch rather than a
+     hand-built LaTeX string. Fixed by peeking past zero-or-more
+     spaces/`~` between the prefix token and the base-symbol lookup
+     via a local index (never the shared `skipWs()`, which mutates the
+     real `pos` and would wrongly commit the skip even when no base
+     ultimately matches, breaking the "bare prefix letter falls
+     through untouched" guarantee). Every other prefix spelling
+     (`n`/`u`/`m`/`c`/`k`/`M`/`G`) is a single plain ASCII letter with
+     no such ambiguity and never gets a space — confirmed this is
+     `\mu`-specific, not a general "two adjacent identifiers" issue,
+     by checking that plain-letter compositions (`k`+`N` etc.) already
+     rendered with no space before this feature existed.
+  2. **Composing a prefix generically creates NEW same-first-letter
+     collisions the single hardcoded `kg`/`cm`/`mm`/`km` pairs never
+     exercised**, needing a longest-symbol-first match order across
+     the WHOLE base-unit table, not just within the pre-existing
+     multi-letter list: `H` (henry, single-letter) is a literal prefix
+     of `Hz` (hertz), so `MHz` would otherwise match `M`+`H` and strand
+     a dangling `z` unless `Hz` is tried before `H`. Confirmed this
+     wasn't just a theoretical risk — it's exactly the required `MHz`
+     test case from the spec. Same latent hazard exists for `Wb`/`W`,
+     `mol`/`mi`/`m`, `gal`/`g` — verified via an exhaustive node sweep
+     (all 8 prefixes × 25 prefixable bases = 200 combos) that
+     sorting-by-symbol-length-descending resolves every one
+     correctly, rather than spot-checking only the cases named in the
+     spec.

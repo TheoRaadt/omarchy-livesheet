@@ -303,10 +303,18 @@ to it, e.g. `5*kg` or `3ft`:
   ampere, kelvin, newton, gram, joule, watt, volt, farad, tesla, henry,
   coulomb) and `Ctrl+Shift+O`'s Ω (ohm) — are shadowable by a
   same-named `name:=` definition, exactly like `e`/`π`
-- Multi-letter units — `kg mol cd Pa Hz Wb` (kilogram, mole, candela,
-  pascal, hertz, weber) plus `ft in mi cm mm km` (length), `lb oz`
-  (mass), `hr` (time), and `gal` (US liquid gallon) — are permanently
-  reserved and never shadowable
+- Multi-letter units — `mol cd Pa Hz Wb` (mole, candela, pascal, hertz,
+  weber) plus `ft in mi` (length), `lb oz` (mass), `hr` (time), and
+  `gal` (US liquid gallon) — are permanently reserved and never
+  shadowable
+- An SI prefix composes with almost any unit above by typing it
+  immediately in front: `n` (nano, ×10⁻⁹), `u` or the real Greek `µ`
+  (micro, via `Ctrl+M` then the unit, ×10⁻⁶), `m` (milli, ×10⁻³), `c`
+  (centi, ×10⁻²), `k` (kilo, ×10³), `M` (mega, ×10⁶), `G` (giga, ×10⁹)
+  — e.g. `kN` (kilonewton), `kPa`, `MHz`, `ns`, `uF`/`µF`, `mN`. `kg`,
+  `cm`, `mm`, and `km` are just this mechanism applied to `g`/`m`, not
+  separate special cases. Composed units are permanently reserved too,
+  never shadowable
 - No Celsius/Fahrenheit or other additive-offset units — only
   multiplicative unit scaling (Kelvin only, for temperature)
 

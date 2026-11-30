@@ -575,11 +575,12 @@
         <tr><td>Division by a compatible unit</td><td>Converts — e.g. <code>(3*ft)/m</code> gives a plain, unitless number</td></tr>
         <tr><td><code>m s A K N g J W V F T H C</code></td><td>Single-letter SI base/derived units (meter, second, ampere, kelvin, newton, gram, joule, watt, volt, farad, tesla, henry, coulomb) — shadowable by a same-named <code>name:=...</code> definition, exactly like <code>e</code>/<code>π</code></td></tr>
         <tr><td><code>Ctrl+Shift+O</code> (Ω)</td><td>Ohm — also the Greek letter Omega; same dual-purpose, shadowable pattern as the single-letter units above</td></tr>
-        <tr><td><code>kg mol cd Pa Hz Wb</code></td><td>Multi-letter SI units (kilogram, mole, candela, pascal, hertz, weber) — permanently reserved, never shadowable</td></tr>
-        <tr><td><code>ft in mi cm mm km</code></td><td>Length: foot, inch, mile, centimeter, millimeter, kilometer</td></tr>
+        <tr><td><code>mol cd Pa Hz Wb</code></td><td>Multi-letter SI units (mole, candela, pascal, hertz, weber) — permanently reserved, never shadowable</td></tr>
+        <tr><td><code>ft in mi</code></td><td>Length: foot, inch, mile</td></tr>
         <tr><td><code>lb oz</code></td><td>Mass: pound, ounce</td></tr>
         <tr><td><code>hr</code></td><td>Time: hour</td></tr>
         <tr><td><code>gal</code></td><td>Volume: US liquid gallon</td></tr>
+        <tr><td><code>n u/µ m c k M G</code> + a unit</td><td>SI prefixes (nano/micro/milli/centi/kilo/mega/giga, ×10⁻⁹/10⁻⁶/10⁻³/10⁻²/10³/10⁶/10⁹) compose with almost any unit above — e.g. <code>kN</code>, <code>kPa</code>, <code>MHz</code>, <code>ns</code>, <code>uF</code>/<code>µF</code> (<code>Ctrl+M</code> then the unit); <code>kg</code>/<code>cm</code>/<code>mm</code>/<code>km</code> are this mechanism too. Permanently reserved, never shadowable</td></tr>
       </table>
 
       <h3>Program blocks</h3>
@@ -1491,7 +1492,15 @@
       // actually shares a prefix — "mi" would have been a prefix of
       // "min", but "min" was dropped (see its own comment below) before
       // that ordering constraint ever had to matter.
-      { symbol: "kg", dims: makeDims({ mass: 1 }), seed: 1, singleLetter: false },
+      //
+      // "kg" itself is NOT listed here anymore (nor are "cm"/"mm"/"km"
+      // below) — it's exactly the general SI-prefix system's own "k" +
+      // "g" composition (see UNIT_PREFIXES/PREFIXABLE_UNITS below), and
+      // confirmed empirically (a throwaway Node check against this
+      // file's own evaluateLatex()) to reproduce the identical seed
+      // (1000 * 0.001 = 1) the hand-written entry used to carry. Kept
+      // out rather than left duplicated, since the generic mechanism
+      // now owns it with zero behavior difference.
       { symbol: "mol", dims: makeDims({ amount: 1 }), seed: 1, singleLetter: false },
       { symbol: "cd", dims: makeDims({ luminosity: 1 }), seed: 1, singleLetter: false },
       { symbol: "Pa", dims: makeDims({ mass: 1, length: -1, time: -2 }), seed: 1, singleLetter: false },
@@ -1518,12 +1527,12 @@
       { symbol: "hr", dims: makeDims({ time: 1 }), seed: 3600, singleLetter: false },
       // Length (imperial + convenient metric multiples/submultiples of
       // the SI base "m", which stays single-letter/shadowable above).
+      // "cm"/"mm"/"km" are likewise dropped here now — see "kg"'s own
+      // comment above; each reproduces exactly via the generic
+      // prefix system ("c"/"m"/"k" + "m", seeds 0.01/0.001/1000).
       { symbol: "ft", dims: makeDims({ length: 1 }), seed: 0.3048, singleLetter: false },
       { symbol: "in", dims: makeDims({ length: 1 }), seed: 0.0254, singleLetter: false },
       { symbol: "mi", dims: makeDims({ length: 1 }), seed: 1609.344, singleLetter: false },
-      { symbol: "cm", dims: makeDims({ length: 1 }), seed: 0.01, singleLetter: false },
-      { symbol: "mm", dims: makeDims({ length: 1 }), seed: 0.001, singleLetter: false },
-      { symbol: "km", dims: makeDims({ length: 1 }), seed: 1000, singleLetter: false },
       // Mass (imperial; metric "g" is single-letter above).
       { symbol: "lb", dims: makeDims({ mass: 1 }), seed: 0.45359237, singleLetter: false },
       { symbol: "oz", dims: makeDims({ mass: 1 }), seed: 0.028349523125, singleLetter: false },
@@ -1557,6 +1566,88 @@
     // actually recognized while parsing (no shadowing, no paren-gate;
     // unlike trace/solve/mean/etc., a unit is never a function call).
     var MULTI_LETTER_UNITS = UNIT_TABLE.filter(function (u) { return !u.singleLetter; });
+    // General SI-prefix system (TODO.md's "General SI-prefix system for
+    // physical units") — a lean, explicitly bounded set, not the full
+    // 20-prefix SI list, matching this project's own "lean engineering
+    // notebook" scoping elsewhere: nano, micro (both spellings — the
+    // ASCII fallback "u" AND the real Greek "\mu" token a Ctrl+M
+    // keystroke actually inserts, see GREEK_LOWER's "m" entry above),
+    // milli, centi, kilo, mega, giga. `token` is the exact literal
+    // source text matched via src.startsWith() at the point a prefix is
+    // tried, below — "\\mu" here is the literal 3-character string
+    // MathQuill's .latex() actually emits for a typed/inserted \mu,
+    // confirmed empirically in a throwaway MathField the same way every
+    // other MathQuill-emission fact in this file is (not assumed from
+    // the LaTeX spec). d/da/h/p/f/T-as-prefix and every other real SI
+    // prefix are deliberately NOT included here — not scoped, not
+    // silently assumed in.
+    var UNIT_PREFIXES = [
+      { token: "n", factor: 1e-9 },
+      { token: "\\mu", factor: 1e-6 },
+      { token: "u", factor: 1e-6 },
+      { token: "m", factor: 1e-3 },
+      { token: "c", factor: 1e-2 },
+      { token: "k", factor: 1e3 },
+      { token: "M", factor: 1e6 },
+      { token: "G", factor: 1e9 }
+    ];
+    // Finds the first entry of `list` (walked in the ORDER GIVEN, never
+    // re-sorted here) whose `symbol` literally starts `src` at `pos` —
+    // the one lookup helper both the direct multi-letter-unit match in
+    // parseAtom below and the new prefix-composition match just after
+    // it share, so there's a single place that actually walks a
+    // unit-symbol list against the source text instead of two parallel
+    // copies of the same loop.
+    function findUnitAt(src, pos, list) {
+      for (var i = 0; i < list.length; i++) {
+        if (src.startsWith(list[i].symbol, pos)) return list[i];
+      }
+      return null;
+    }
+    // The bases a prefix is allowed to compose with: every UNIT_TABLE
+    // entry EXCEPT "\Omega" — Ω is a Greek-command token, not a plain
+    // ASCII letter, and prefixing it would need different matching than
+    // every other base here (e.g. "\mu\Omega" for microohm); deliberately
+    // deferred, out of scope for this feature (see TODO.md), not
+    // silently handled just because the generic string-matching below
+    // would otherwise compose it for free.
+    //
+    // Sorted LONGEST SYMBOL FIRST — NOT the table's own order. Confirmed
+    // necessary (not just defensive) by the feature's own required
+    // "MHz" case: "H" (henry, single-letter) is a base here too, and is
+    // a literal prefix of "Hz" (hertz) — matching in the table's given
+    // order would let "M"+"H" match first and strand a dangling "z"
+    // instead of recognizing "M"+"Hz" as the one actually intended.
+    // Same hazard as "Wb" vs "W", "mol"/"mi"/"gal" vs "m"/"g" — all
+    // already-coexisting pairs in the base table, just never exercised
+    // until a prefix could land a letter immediately in front of one of
+    // them.
+    var PREFIXABLE_UNITS = UNIT_TABLE.filter(function (u) {
+      return u.symbol !== "\\Omega";
+    }).slice().sort(function (a, b) { return b.symbol.length - a.symbol.length; });
+    // Every valid prefix+base composition needs its own UNIT_SEED_VALUES
+    // entry too, not just the handful that happened to be hand-written
+    // table rows before this feature — buildQuantityResultEl() looks up
+    // a surviving quantity.displayUnit by this exact string to show,
+    // say, "5 kN" by name instead of falling back to an auto-generated
+    // compound dims label; without this, a bare composed quantity (or
+    // one that only ever goes through +/-, which preserves displayUnit)
+    // would compute correctly but display with the wrong label.
+    UNIT_PREFIXES.forEach(function (p) {
+      PREFIXABLE_UNITS.forEach(function (u) {
+        UNIT_SEED_VALUES[p.token + u.symbol] = u.seed * p.factor;
+      });
+    });
+    // Same reasoning as "\Omega"'s own UNIT_LABEL_DISPLAY entry above,
+    // just for the "\mu" prefix spelling specifically: it's a LaTeX
+    // command token at the FRONT of a composed symbol (e.g. "\muF"), so
+    // the plain-text unit-label span needs the real micro sign (µ,
+    // U+00B5) in its place. Every other prefix spelling (n/u/m/c/k/M/G)
+    // is already its own correct literal display text, so only the
+    // "\mu"-prefixed compounds need an entry here.
+    PREFIXABLE_UNITS.forEach(function (u) {
+      UNIT_LABEL_DISPLAY["\\mu" + u.symbol] = "µ" + u.symbol;
+    });
     // Named DERIVED units only (not every base unit, and NOT a non-SI
     // alternate unit of an existing dims combo like ft/km/lb/gal/etc. —
     // those stay out of this list on purpose, since findNamedUnitForDims
@@ -2845,8 +2936,9 @@
           pos += 7;
           return callBuiltin(normalCdfOf);
         }
-        // Multi-letter unit symbols (kg, mol, cd, Pa, Hz — see the units
-        // database above): checked as a literal substring match, same
+        // Multi-letter unit symbols (mol, cd, Pa, Hz, Wb, ft/in/mi, lb/oz,
+        // hr, gal — see the units database above): checked as a literal
+        // substring match via the shared findUnitAt() helper, same
         // pattern as trace/solve/mean/etc. above, but WITHOUT their
         // paren-gate — a unit is never a function call, so there's no
         // "(" to require immediately after it. Placed after every
@@ -2854,20 +2946,65 @@
         // (consistency with this file's existing literal-substring
         // ordering; no functional requirement either way since units
         // never collide with any of those, which all require a trailing
-        // "("), and before the generic single-letter/Greek-command
-        // identifier fallback just below, so e.g. "kg" is recognized as
-        // one token rather than split into "k" plus a leftover "g".
-        // Accepted, deliberate collision risk (same tradeoff this file
-        // already makes for trace/solve, just without their paren gate):
-        // a user who types two bare adjacent single-letter variables
-        // that happen to spell "kg"/"Pa"/"Hz"/"mol"/"cd" (meaning k*g,
-        // say) gets the unit instead. Bounded to this short, curated
-        // list, not a general risk.
-        for (var ui = 0; ui < MULTI_LETTER_UNITS.length; ui++) {
-          var unitDef = MULTI_LETTER_UNITS[ui];
-          if (src.startsWith(unitDef.symbol, pos)) {
-            pos += unitDef.symbol.length;
-            return makeQuantity(unitDef.seed, unitDef.dims, unitDef.symbol);
+        // "("), and before both the generic prefix-composition check and
+        // the single-letter/Greek-command identifier fallback just
+        // below, so e.g. "mol" is recognized as one token rather than
+        // split into "m" plus a leftover "ol". Accepted, deliberate
+        // collision risk (same tradeoff this file already makes for
+        // trace/solve, just without their paren gate): a user who types
+        // adjacent bare identifiers that happen to spell one of these
+        // symbols (meaning e.g. "p"*"a", say) gets the unit instead.
+        // Bounded to this curated list, not a general risk.
+        var directUnit = findUnitAt(src, pos, MULTI_LETTER_UNITS);
+        if (directUnit) {
+          pos += directUnit.symbol.length;
+          return makeQuantity(directUnit.seed, directUnit.dims, directUnit.symbol);
+        }
+        // General SI-prefix system (TODO.md's "General SI-prefix system
+        // for physical units" — see UNIT_PREFIXES/PREFIXABLE_UNITS above
+        // for the prefix set/factors and why PREFIXABLE_UNITS is sorted
+        // longest-symbol-first). Tried only here, after every direct
+        // literal unit/function match above has already failed, so this
+        // adds zero precedence change for anything already working: one
+        // of the 7 prefix spellings immediately followed by text that
+        // EXACTLY equals a complete PREFIXABLE_UNITS symbol (single- or
+        // multi-letter alike — "kN", "kPa", "MHz", "ns", "uF"/"\muF",
+        // "mN", ...) composes a new unit sharing that base's dims,
+        // seeded at base.seed * the prefix's factor (e.g. "kN" = 1e3 *
+        // newton's seed of 1). Non-shadowable, exactly like every other
+        // multi-letter unit above — and, exactly like "kg" already did
+        // before this feature generalized it, a compound match wins over
+        // reading the same letters as implicit multiplication of two
+        // adjacent identifiers (e.g. "ks" now means kiloseconds, not
+        // k*s). A bare prefix letter with nothing valid following (e.g.
+        // a lone "M" meant as a plain variable) simply finds no
+        // PREFIXABLE_UNITS match here and falls through unchanged to the
+        // ordinary identifier fallback just below.
+        for (var pfi = 0; pfi < UNIT_PREFIXES.length; pfi++) {
+          var prefixDef = UNIT_PREFIXES[pfi];
+          if (!src.startsWith(prefixDef.token, pos)) continue;
+          // MathQuill's own .latex() serialization inserts a literal
+          // space after a letter-NAMED command immediately followed by
+          // another letter token, to keep the string re-parseable as
+          // LaTeX (otherwise "\mu" directly butted against "F" would
+          // look like one unrecognized command "\muF") — confirmed
+          // empirically (Ctrl+M then "F" into a real MathQuill field
+          // from this file's own bundle gives the LaTeX string
+          // "\mu F", not "\muF"). Only "\\mu" among UNIT_PREFIXES has
+          // this shape (every other prefix is a single plain ASCII
+          // letter, no such ambiguity, never gets one), but this skips
+          // generically rather than special-casing "\\mu" by name.
+          // Peeked past via a local index, NOT the shared skipWs() — a
+          // bare, uncompounded prefix (nothing valid follows) must
+          // leave `pos` completely untouched so it falls through to the
+          // ordinary identifier case exactly as before this loop ran.
+          var baseStart = pos + prefixDef.token.length;
+          while (src[baseStart] === " " || src[baseStart] === "~") baseStart++;
+          var baseUnit = findUnitAt(src, baseStart, PREFIXABLE_UNITS);
+          if (baseUnit) {
+            var composedSymbol = prefixDef.token + baseUnit.symbol;
+            pos = baseStart + baseUnit.symbol.length;
+            return makeQuantity(baseUnit.seed * prefixDef.factor, baseUnit.dims, composedSymbol);
           }
         }
         // A variable (a single Latin letter or a Greek command token —

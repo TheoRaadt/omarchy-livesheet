@@ -23,6 +23,22 @@ beyond the always-out-of-scope notes and the small known rough edges.
 
 ## Open
 
+- **General SI-prefix system for physical units — shipped 2026-11-30
+  (see `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now
+  compose with almost any existing unit (`kN`, `kPa`, `MHz`, `ns`,
+  `uF`/`µF`, ...), fixing the `kN` gap the user hit live. Only the
+  always-out-of-scope items below remain:
+  - Composing a prefix with `\Omega` (`k\Omega`, kiloohm) — Ω is a
+    Greek-command token, not a plain ASCII letter, and needs different
+    matching than every other base; deliberately deferred, not
+    silently handled.
+  - Stacking two prefixes (`kkg`, `Mkm`) isn't SI-valid and isn't
+    guarded against — it just computes a well-defined, if nonsensical,
+    number, consistent with how this app treats other unusual-but-
+    harmless combinations elsewhere.
+  - Any SI prefix beyond the 7 shipped (`d`/`da`/`h`/`p`/`f`/`T`-as-
+    prefix/etc.) — not scoped, not silently assumed in.
+
 - **Statistical functions — all three phases shipped (see
   `PROGRESS.md`).** `mean`/`median`/`mode`/`min`/`max`/`range`/
   `variance`/`stdev`/`quantile`/`percentile`/`skewness`/`kurtosis`/

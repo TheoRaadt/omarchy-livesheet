@@ -1409,6 +1409,116 @@ below was verified by building (`bin/build`), running the backend tests
      `return` row. Confirmed present via the same CDP check
      (`help-panel`'s rendered text contains "last statement's").
   - `bin/build`/`bin/test` clean, 7/7, after both fixes.
+- **General SI-prefix system for physical units — 2026-11-30**, fixing
+  a real gap the user hit live: `k:=110kN/m` then `k=` gave nothing,
+  because `kN` (kilonewton) wasn't a recognized unit at all — each
+  prefixed unit (`kg`/`km`/`cm`/`mm`) had been individually hardcoded,
+  so `110kN/m` silently decomposed into the two separate identifiers
+  `110 * k * N / m` and threw `undefined variable k` (confirmed
+  directly against `evaluateLatex()` before deciding anything). The
+  user chose a general prefix mechanism over a one-off `kN` entry,
+  asked via `AskUserQuestion` since the two options produce genuinely
+  different end-user capability (any future unit automatically gets
+  every prefix, vs. each one needing its own one-off addition forever).
+  - **Decided prefix set** (manager's own scope-bounding call, recorded
+    in `TODO.md` before delegating): `n` (nano, 1e-9), `u` AND the real
+    Greek `\mu` token (micro, 1e-6 — both spellings), `m` (milli,
+    1e-3), `c` (centi, 1e-2), `k` (kilo, 1e3), `M` (mega, 1e6), `G`
+    (giga, 1e9) — a lean, explicitly bounded set, not the full 20-prefix
+    SI list, consistent with this project's own scoping elsewhere.
+  - **Mechanism**: `UNIT_PREFIXES` (the 7 entries above) and
+    `PREFIXABLE_UNITS` (every `UNIT_TABLE` entry except `\Omega`,
+    deliberately — see below) are checked in `parseAtom()` only AFTER
+    every existing literal unit/function match has already failed, so
+    zero precedence change for anything already working. A new shared
+    `findUnitAt()` helper is reused by both the pre-existing direct
+    multi-letter-unit match and this new prefix-composition check,
+    instead of a second parallel loop. A match composes a new unit
+    sharing the base's `dims` with `seed = base.seed * prefix.factor` —
+    no partial/fuzzy matching, the remainder after the prefix must
+    EXACTLY equal a complete existing symbol, which is what keeps this
+    collision-free against every function name and unit already in the
+    grammar (confirmed both by hand before delegating and by an
+    exhaustive Node-level sweep of all 8×25 prefix×base combinations
+    during implementation).
+  - **Removed the 4 now-redundant hardcoded entries** (`kg`/`cm`/`mm`/
+    `km`) from `UNIT_TABLE` — confirmed mathematically and then
+    empirically that they reproduce identical seeds (`1`/`0.01`/
+    `0.001`/`1000`) through the generic mechanism alone (e.g.
+    `kg` = kilo(1e3) × `g`'s seed of `0.001` = `1`, matching exactly),
+    so this is a pure cleanup, not a behavior change.
+  - **Non-shadowable, exactly like `kg`/`km`/`cm`/`mm` already were** —
+    a literal match, never influenced by runtime shadowing of the base
+    single letter — and a compound match wins over reading the same
+    letters as implicit multiplication of two adjacent identifiers
+    (e.g. `ks` now means kiloseconds, not `k*s`), the same resolution
+    rule `kg` already used over `k*g` before this feature generalized
+    it to every other letter pair, not a new kind of ambiguity.
+  - **Two real findings, only caught live, not by the Node-level
+    tests alone**:
+    1. MathQuill's `.latex()` serialization inserts a literal space
+       after `\mu` when immediately followed by another letter token
+       (`Ctrl+M` then `F` produces the LaTeX string `"\mu F"`, not
+       `"\muF"`, to stay re-parseable) — confirmed empirically in a
+       throwaway MathField, the same standard every other MathQuill-
+       emission claim in this file uses. The first implementation
+       (naive adjacency) passed all 41 Node-level assertions but
+       produced no result at all live, since the Node test never
+       exercises real MathQuill emission for this exact keystroke.
+       Fixed by peeking past zero-or-more spaces/`~` via a LOCAL index
+       between the prefix token and the base lookup — deliberately not
+       the shared `skipWs()`, which mutates the real parse cursor and
+       would have wrongly committed the skip even when nothing valid
+       ultimately follows, breaking the "a bare prefix letter alone
+       falls through unchanged" guarantee for e.g. a lone `M`.
+    2. Composing prefixes generically creates new same-first-letter
+       collisions the 4 old hardcoded pairs never exercised: `H`
+       (henry) is a literal prefix of `Hz` (hertz), so `MHz` — one of
+       the feature's own required cases — would otherwise match `M`+
+       `H` and strand a dangling `z`. Same latent hazard existed for
+       `Wb`/`W` and `mol`/`mi`/`gal` vs `m`/`g`. Fixed by sorting
+       `PREFIXABLE_UNITS` longest-symbol-first rather than using the
+       base table's own order; verified exhaustively (not just the
+       named cases) via a Node sweep of all 200 prefix×base
+       combinations.
+  - **Explicitly out of scope for v1, not silently handled**: `\Omega`
+    prefixing (`k\Omega`, a real electronics unit) — Ω is a Greek-
+    command token, not a plain ASCII letter, and would need different
+    matching than every other base here; deferred. Stacking two
+    prefixes (`kkg`, `Mkm`) isn't SI-valid and isn't guarded against —
+    it just computes a well-defined, if nonsensical, number, consistent
+    with this app's existing tolerance for other unusual-but-harmless
+    combinations.
+  - **Deliberately did not touch `BUILTIN_FUNCTION_NAMES`** (inline
+    completion) — checked first: none of the pre-existing multi-letter
+    units (`kg`, `mol`, `Pa`, `Hz`, etc.) were ever in that list either,
+    since it's function-name completion only; adding composed prefix
+    units now would be inconsistent with that existing convention, not
+    a genuine gap.
+  - Verified with a Node-level check (41/41 assertions — every required
+    case, `kg`/`km`/`cm`/`mm`/`ft`/`lb`/`gal`/`hr`/`mol`/`Wb` all
+    unchanged, single-letter shadowing, a bare prefix letter with
+    nothing following still correctly throws `undefined variable`
+    exactly as before, `mean`/`ceil`/`choose`/`cross` still dispatch)
+    plus a separate exhaustive collision/ordering sweep, and live
+    (`claude-in-chrome`, driving the real app's own internal functions
+    and a genuine `Ctrl+M` keydown for `\mu`): the user's own exact
+    repro end to end, `k:=110kN/m` then `k=` → `110000 kg/s^2`
+    (dimensionally N/m, hand-checked correct), `\mu` via real keystroke
+    → `F` → `=` renders "1 µF" (the real micro sign, not literal
+    `\mu`), and a full regression spread. `bin/build`/`bin/test` clean,
+    7/7. **Independently re-verified by the manager, not just trusting
+    the delegated report**: read the full diff directly, then an
+    independent headless-Chromium/CDP check (not reusing the
+    implementing session's own test script) against `evaluateLatex()`
+    directly for `110kN`, `\mu F`, `uF`, `kPa`, `MHz`, `ns`, `mN`,
+    `kg`/`cm`/`mm`/`km` (all correct, matching the implementing
+    session's own findings), a bare `M` (correctly throws `undefined
+    variable M`, confirming it falls through rather than misfiring),
+    the full `k:=110kN/m` repro (`110000`, dims of N/m, confirmed by
+    hand), and the `UNIT_LABEL_DISPLAY`/`UNIT_SEED_VALUES` entries for
+    `\muF`/`kN` directly; independently re-ran `bin/build`/`bin/test`
+    (clean, 7/7).
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully
