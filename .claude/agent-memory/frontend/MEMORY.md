@@ -9,3 +9,4 @@
 - [Common CAS functions Phase 1](common-cas-functions-phase1.md) — floor/ceil/round/mod/gcd/lcm/dot/cross/norm/identity: gcd/lcm collide with MathQuill (\gcd/\operatorname{lcm}), new requireInt/callScalarToMatrixFn, cross() column orientation
 - [CSS width-change verification](feedback_css_width_changes.md) — sweep multiple realistic widths (not one screenshot) whenever a container shrinks; caught table-layout/nowrap overflow bug in F1 dock redesign
 - [Units SI-prefix system](units-si-prefix-system.md) — kN/kPa/MHz/ns/uF/mN/\muF: \mu-space-in-latex() gotcha, longest-match base ordering, kg/cm/mm/km removed as redundant, units excluded from completion list
+- [Engineering-notation quantity format](engineering-notation-quantity-format.md) — formatEngineeringQuantity(), quantity-"=" only, renormalization loop, verified clean both levels

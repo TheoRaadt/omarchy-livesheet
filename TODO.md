@@ -8,7 +8,7 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-11-29. Physical units Phase 2, the text-field line
+Last updated: 2026-11-30. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -16,10 +16,17 @@ Phase 3, and the pre-existing `=`-readback bug are all shipped/fixed —
 see `PROGRESS.md` for all of it. The statistics backlog item (including
 its Phase 3) and common-CAS-functions backlog item are now fully closed
 except their always-out-of-scope items below (never phases to begin
-with). A new `debugger` subagent was also added this session
-(`.claude/agents/debugger.md`) for future bug/crash diagnosis, separate
-from `frontend`/`backend`'s feature work. Nothing is currently queued
-beyond the always-out-of-scope notes and the small known rough edges.
+with). A new `debugger` subagent was also added (`.claude/agents/
+debugger.md`) for future bug/crash diagnosis, separate from `frontend`/
+`backend`'s feature work. Also shipped 2026-11-30: a general SI-prefix
+system for physical units (`kN`, `kPa`, `MHz`, `µF`, ...), a fix for
+matrix/formula/quantity `"="` results wrapping onto a second line
+instead of sitting beside the `"="`, and engineering notation (4
+significant figures) as the standard display for physical-quantity
+results specifically (not every number — that was a deliberate,
+user-chosen scope boundary; see `PROGRESS.md`). Nothing is currently
+queued beyond the always-out-of-scope notes and the small known rough
+edges.
 
 ## Open
 

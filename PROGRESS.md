@@ -1580,6 +1580,65 @@ below was verified by building (`bin/build`), running the backend tests
     hand), and the `UNIT_LABEL_DISPLAY`/`UNIT_SEED_VALUES` entries for
     `\muF`/`kN` directly; independently re-ran `bin/build`/`bin/test`
     (clean, 7/7).
+- **Engineering notation (4 significant figures) for physical-quantity
+  results — 2026-11-30**, the second half of the same user report that
+  led to the layout fix above (`k:=110kN/m` then `k=`): once the result
+  stopped wrapping to a second line, the user asked for it to also show
+  in engineering notation with 4 significant figures as the standard
+  display, rather than the raw unformatted number `formatNumber()`
+  produced. Scope resolved via `AskUserQuestion` before delegating —
+  global (every displayed number) vs. physical-quantity results only —
+  since those have genuinely different blast radii (global would touch
+  arithmetic, matrix cells, statistics, derivatives/integrals; the user
+  chose quantity-results-only).
+  - **New `formatEngineeringQuantity(x)`**, deliberately separate from
+    `formatNumber()` (which is untouched, byte-for-byte) — one call
+    site, `buildQuantityResultEl()`. Normalizes to mantissa × 10^exponent
+    with the exponent always a multiple of 3 and `1 ≤ |mantissa| < 1000`
+    (true engineering notation, not scientific), shown to 4 significant
+    figures; `exponent === 0` renders as a plain decimal with no
+    `×10⁰` suffix; a nonzero exponent renders as real LaTeX
+    `\times10^{...}` through `MQ.StaticMath(...).latex(...)`, the same
+    pipe the call site already used.
+  - **Renormalization-after-rounding, not before**: rounding the
+    mantissa to 4 sig figs can itself carry it to the next tier
+    (`999.96` → `1000.0` → renormalizes to `1.000×10^3`) or up a digit
+    within the same tier (`9.9996` → `10.00`) — handled with a loop that
+    re-checks magnitude AFTER `toFixed()`, confirmed live-necessary (the
+    999.96 case is the user-approved required example, not a
+    theoretical edge), plus the symmetric sub-1 case from `log10()`
+    floating-point noise (`0.00099996` → `1.000×10^-3`), confirmed
+    actually reachable, not just defensive.
+  - Zero returns plain `"0"` (no well-defined 4-sig-fig form for exactly
+    zero), mirroring `formatNumber()`'s own zero handling. Sign is split
+    off up front and reattached only to the final mantissa string, never
+    entering the exponent math, so negative values at any tier work with
+    no special-casing.
+  - Verified with a standalone Node-level copy (17 assertions: both
+    user-approved before/after examples, zero, negative zero, the
+    exponent-0 no-suffix case, nano/micro tiers, the 999.96 and
+    0.00099996 renormalization cases, digit-carry-within-tier, negative
+    values at every tier — all passed first attempt) and live
+    (`claude-in-chrome`, real `insertChar` keystrokes including the
+    final `"="` per this project's own documented `insertChar` gotcha):
+    `k:=110kN/m` then `k=` renders a genuine `×` glyph (`mq-binary-
+    operator`) and a genuine `mq-sup` superscript `3` (not literal
+    backslash text) ahead of the unchanged `kg/s^2` unit label;
+    `5*kg=` renders `5.000 kg` with no suffix; a throwaway
+    `MQ.StaticMath` confirmed both a negative exponent and a negative
+    mantissa render correctly; `2+3=` still renders bare `5`, confirming
+    `formatNumber()` and every other call site (matrix cells,
+    statistics, derivatives/integrals) are unaffected. `bin/build`/
+    `bin/test` clean, 7/7. **Independently re-verified by the manager**:
+    read the full diff directly (confirmed it's exactly the one new
+    function plus the one call-site line change, `formatNumber()`
+    untouched), reran `bin/build`/`bin/test` (clean, 7/7), then an
+    independent headless-Chromium/CDP session (fresh server/browser
+    instance, not reusing the implementing session's own script)
+    reproducing both approved examples plus the regression and edge-case
+    checks directly against `formatEngineeringQuantity()` and the real
+    DOM — all matched the implementing session's reported output
+    exactly.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully

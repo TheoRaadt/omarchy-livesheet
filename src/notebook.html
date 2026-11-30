@@ -3785,6 +3785,61 @@
       return String(Math.round(x * 1e6) / 1e6);
     }
 
+    // Engineering-notation formatter for physical-quantity ("=" on a
+    // unit-bearing value) results ONLY — buildQuantityResultEl() is its
+    // one call site. Deliberately separate from formatNumber() above,
+    // which every plain-number result (arithmetic, matrix cells,
+    // statistics, derivatives/integrals, ...) still goes through
+    // unchanged; this is a distinct, quantity-specific display
+    // convention decided with the user (AskUserQuestion, before/after
+    // preview approved), not a replacement for the general formatter.
+    // Returns a LaTeX string, since the call site always pipes its
+    // result through MQ.StaticMath(...).latex(...) same as before.
+    //
+    // Engineering notation (not scientific): normalizes to
+    // mantissa * 10^exponent where exponent is always a multiple of 3
+    // and 1 <= |mantissa| < 1000, then shows the mantissa with exactly
+    // 4 significant figures (3/2/1 decimal places for a 1/2/3-digit
+    // integer part, respectively, since those are the only 3 shapes
+    // the normalization can produce).
+    function formatEngineeringQuantity(x) {
+      // Zero: there's no well-defined "4 significant figures" for a
+      // value that IS exactly zero (every digit is equally
+      // "significant" and equally meaningless) — show plain "0" rather
+      // than invent trailing zeros a reader could mistake for
+      // precision. Matches formatNumber()'s own whole-number branch,
+      // which also collapses exactly 0 to "0".
+      if (x === 0) return "0";
+      var sign = x < 0 ? "-" : "";
+      var abs = Math.abs(x);
+      // Normalize to the nearest-below multiple-of-3 exponent so the
+      // initial mantissa lands in roughly [1, 1000). This is only a
+      // starting point — floating-point noise in log10() can put the
+      // raw mantissa fractionally outside [1, 1000) in either
+      // direction (confirmed worth guarding, not just theoretical: the
+      // required 999.96-rounds-to-1000 case below hits exactly this
+      // path), and ROUNDING the mantissa to 4 sig figs can itself push
+      // it to exactly 1000. Both are corrected by the renormalization
+      // loop below rather than assumed away.
+      var exp = Math.floor(Math.log10(abs) / 3) * 3;
+      var mantissa = abs / Math.pow(10, exp);
+      for (;;) {
+        if (mantissa < 1) { mantissa *= 1000; exp -= 3; continue; }
+        if (mantissa >= 1000) { mantissa /= 1000; exp += 3; continue; }
+        var intDigits = Math.floor(Math.log10(mantissa)) + 1; // 1, 2, or 3
+        var decimals = 4 - intDigits; // 3, 2, or 1 decimal places
+        var rounded = Number(mantissa.toFixed(decimals));
+        // Rounding can carry the mantissa up a digit (9.999->10.00) or
+        // all the way to the next exponent tier (999.96->1000.0) —
+        // either way, redo the classification against the ROUNDED
+        // value rather than trust the pre-rounding digit count.
+        if (rounded !== mantissa) { mantissa = rounded; continue; }
+        var mantissaStr = rounded.toFixed(decimals);
+        return exp === 0 ? (sign + mantissaStr)
+                          : (sign + mantissaStr + "\\times10^{" + exp + "}");
+      }
+    }
+
     // --- Symbolic differentiation and integration (TODO.md's "symbolic
     // calculus" item; phase 1, derivatives, shipped first — see
     // matchDerivativeTrigger() below. Phase 2, indefinite integrals, is
@@ -4728,7 +4783,7 @@
       // than assumed — same caution applies here) and because upright
       // (non-italic) unit text vs. italic variable text is the standard
       // typographic convention this mirrors anyway.
-      MQ.StaticMath(numEl).latex(formatNumber(displayValue));
+      MQ.StaticMath(numEl).latex(formatEngineeringQuantity(displayValue));
       var unitEl = document.createElement("span");
       unitEl.className = "result-quantity-unit";
       // `label` is sometimes a LaTeX command token, not literal display
