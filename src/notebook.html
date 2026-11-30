@@ -36,7 +36,17 @@
   #notebook {
     padding: 40px 48px;
     max-width: 820px;
-    margin: 0 auto;
+    /* Left-anchored (not margin: 0 auto center-justifying it), so the
+       content sits at a fixed, consistent distance from the left edge
+       regardless of how much space is actually available — on a wide
+       or full-screen window this used to put the cursor noticeably far
+       from the left edge (auto-centering it within the ~full window
+       width), and toggling the F1 help dock made it visibly jump
+       further left as the available centering box shrank. Anchoring
+       left means the content's own position never moves when the dock
+       opens/closes, and leaves the freed-up width entirely to the dock
+       instead of half of it being unused centering margin. */
+    margin: 0;
   }
   /* While the F1 help dock is open: body gets right padding equal to
      the dock's own width, which — since #notebook's width is "auto" —
@@ -582,6 +592,7 @@
         <tr><td><code>Ctrl+Shift+B</code></td><td>Insert <code>break</code></td></tr>
         <tr><td><code>Ctrl+Shift+T</code></td><td>Insert <code>continue</code></td></tr>
         <tr><td><code>Ctrl+Shift+E</code></td><td>Insert <code>return</code></td></tr>
+        <tr><td><em>(a program's value)</em></td><td>Its <em>last statement's</em> value, unless an earlier <code>return</code> exits it first</td></tr>
         <tr><td><code>&lt; &gt; = \leq \geq \neq</code></td><td>Comparisons — only inside a <code>for</code>/<code>while</code>/<code>if</code>'s own condition field</td></tr>
         <tr><td><em>(any of the above)</em></td><td>Any loop/<code>if</code> can nest inside another's body, to any depth</td></tr>
         <tr><td><code>Enter</code></td><td>Add another statement in the current sequence</td></tr>

@@ -1380,6 +1380,35 @@ below was verified by building (`bin/build`), running the backend tests
       stable between consecutive `wtype` calls even within one
       verification pass; re-check `hyprctl activewindow` before every
       keystroke that matters, not just once at the start.
+- **F1 help dock, follow-up fixes — 2026-11-30**, both caught by the
+  user while actually using the redesigned dock from a day earlier:
+  1. **`#notebook`'s content visibly jumped left when the dock
+     opened, and sat far from the left edge on a wide/full-screen
+     window even with the dock closed.** Root cause: `#notebook { ...
+     margin: 0 auto; }` center-justifies the (max-width-capped)
+     content within whatever width is actually available — full
+     window width with the dock closed, window-minus-37% with it
+     open. On a wide monitor this put a large, inconsistent gap to the
+     content's left that visibly shrank/grew every time the dock
+     toggled, instead of the dock simply claiming unused space.
+     **Fix**: changed to `margin: 0` (left-anchored, same fixed
+     padding either way) — the content's position is now identical
+     regardless of window width or dock state; the freed width goes
+     entirely to the dock instead of half of it being unused centering
+     margin. Verified via a headless-Chromium CDP check at a real
+     1920px viewport (per `livesheet-live-verify`): the first line's
+     left edge is `48px` from the window edge with the dock closed AND
+     open — previously this value differed between the two states and
+     scaled with window width.
+  2. **The F1 help table never documented what a program block
+     actually evaluates to** — `README.md` already said "its last
+     statement's value, unless an earlier `return` exits it first,"
+     but that line never made it into the in-app help table itself,
+     despite listing every one of the six program-block keystrokes
+     individually. Added a row stating the same rule, right after the
+     `return` row. Confirmed present via the same CDP check
+     (`help-panel`'s rendered text contains "last statement's").
+  - `bin/build`/`bin/test` clean, 7/7, after both fixes.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully
