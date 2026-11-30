@@ -1,0 +1,1 @@
+- [mq-root-block width:100% trap](mq-root-block-width-trap.md) — why an appended result sibling wraps below a MathQuill field when the field's own container is display:block

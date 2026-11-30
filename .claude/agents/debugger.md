@@ -119,3 +119,29 @@ Append a dated bullet here whenever a real debugging session in this
 domain turns up something non-obvious — a concrete trap and its fix,
 not generic advice. Nothing here yet; this agent is new as of
 2026-11-29.
+
+- 2026-11-30: A quantity/matrix/formula "=" result appeared on a new,
+  indented line instead of right after "=" on an ordinary math line.
+  Root cause: mathquill.css's own `.mq-root-block { width: 100%; }`
+  (intended for a small bordered field div filling its own wrapper)
+  stretches to the FULL line width here, because `convertToMath()`
+  makes `line.el` itself — a `display: block`, full-width element —
+  double as the MathQuill field container, with no separate inner
+  wrapper. A root-block that already consumes the entire line's inline
+  formatting context leaves zero room for anything appended after it
+  as a plain DOM sibling (`appendMatrixResult`/`appendFormulaResult`/
+  `appendQuantityResult` all use `line.el.appendChild(wrap)`), so the
+  sibling wraps to a second line. All three result types had the
+  identical bug (confirmed live via CDP, not assumed from the one
+  reported case) — a plain scalar result was immune only because it's
+  typed INTO the field (`typedText`) rather than appended beside it.
+  The naive fix (force `width: auto` on every `.mq-root-block`) would
+  have broken a different, currently-working case: a long typed
+  expression (confirmed live at 250 digits) relies on that exact
+  100%-width + `overflow: hidden` to stay clipped/scrollable within
+  the line instead of blowing out the page's horizontal width. Fixed
+  by scoping the override to a `.has-result` class toggled only by the
+  three append functions / the field's own `edit` cleanup handler, so
+  every other math line keeps mathquill.css's default sizing untouched.
+  See the debugger's own `mq-root-block-width-trap` memory file for
+  the full writeup.

@@ -1409,6 +1409,67 @@ below was verified by building (`bin/build`), running the backend tests
      `return` row. Confirmed present via the same CDP check
      (`help-panel`'s rendered text contains "last statement's").
   - `bin/build`/`bin/test` clean, 7/7, after both fixes.
+- **Fixed: a matrix/formula/quantity "=" result wrapped onto a visually
+  separate line instead of sitting right after the "=" — 2026-11-30**,
+  caught live by the user testing the new unit-prefix feature (`k=`
+  after `k:=110kN/m` showed the result a line below instead of beside
+  it). Routed to the `debugger` subagent per this project's own
+  routing rule (diagnosis is the specialist's job, not pre-resolved by
+  the manager) — confirmed independently afterward, not just trusted.
+  - **Root cause**: `mathquill.css`'s own `.mq-root-block { width:
+    100%; overflow: hidden; }` is correct for MathQuill's normal usage
+    (a small bordered field filling its own dedicated wrapper), but
+    `convertToMath()` makes a `.line.math-line` — a full-width,
+    `display: block` element — double as the field's own container,
+    with no separate inner wrapper. So the root-block stretches to the
+    ENTIRE line width (684px in the repro) regardless of how little
+    text it actually holds, leaving zero room in that inline formatting
+    context for `appendMatrixResult()`/`appendFormulaResult()`/
+    `appendQuantityResult()` (all three — confirmed identically
+    affected, not just quantities) to place their result widget beside
+    it, so it wraps to a second line instead. A plain scalar result
+    never hits this, since it's written INTO the field via
+    `mathField.typedText(...)`, never appended as an external sibling
+    competing for line-box space.
+  - **The naive fix (unconditional `width: auto`) was ruled out**: it
+    would have silently broken a currently-working, unrelated case — a
+    long typed expression (confirmed live with 250 digits) relies on
+    exactly that fixed 100%-width plus `overflow: hidden` to stay
+    clipped/scrollable within the line rather than spilling the page
+    horizontally.
+  - **Fix shipped**: a new `.has-result` class, added by all three
+    `append*Result()` functions and removed by `convertToMath()`'s
+    `edit` handler once every one of `resultMatrixEl`/
+    `resultFormulaEl`/`resultQuantityEl` is actually gone, gates a
+    narrowly-scoped override (`.line.math-line.has-result .mq-root-block
+    { width: auto; max-width: 100%; }`) — only a line that actually has
+    a result widget needing room gets it; every other math line keeps
+    `mathquill.css`'s default sizing/clipping untouched. `max-width:
+    100%` caps the (unlikely) stacked case of a pathologically long
+    expression shown alongside a result, so even that combination stays
+    clipped rather than growing unbounded.
+  - Verified live (headless Chromium/CDP): the exact reported repro now
+    sits on one line (`mq-root-block` shrinks to content width, line
+    height drops from two rows to one); matrix and formula results
+    confirmed fixed the same way; a plain scalar result (`z:=5`, `z=`)
+    confirmed unaffected (`has-result` never added); the 250-digit
+    long-expression case confirmed still clips exactly as before
+    (`has-result` absent there); editing a line after a result is shown
+    correctly removes the stale widget AND drops `has-result`, widening
+    the field back; checked responsive at several widths (shares a line
+    when it genuinely fits, wraps gracefully when it genuinely doesn't,
+    not a forced single-line hack); confirmed `appendMatrixResult()`'s
+    OTHER caller (a program block's own final-statement result, a
+    `.line.program-line` flex container, not `.math-line`) is untouched
+    either way since the new CSS selector doesn't match that container
+    type — explicitly flagged as unchecked for its own, possibly
+    different layout behavior, not silently assumed fine. `bin/build`/
+    `bin/test` clean, 7/7. **Independently re-verified by the manager**:
+    read the full diff directly, reran the exact repro script against
+    the rebuilt app via an independent headless-Chromium/CDP session
+    (not reusing the debugger's own script) and visually confirmed via
+    screenshot that `k = 110000 kg/s^2` now renders on one line;
+    independently re-ran `bin/build`/`bin/test` (clean, 7/7).
 - **General SI-prefix system for physical units — 2026-11-30**, fixing
   a real gap the user hit live: `k:=110kN/m` then `k=` gave nothing,
   because `kN` (kilonewton) wasn't a recognized unit at all — each

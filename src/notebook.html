@@ -241,6 +241,44 @@
     font-style: normal;
     opacity: 0.75;
   }
+  /* The actual bug fix for all three result widgets just above: mathquill.css's
+     own ".mq-root-block { width: 100%; }" (written for the ordinary MathQuill
+     usage of a small bordered field box that should simply fill ITS OWN
+     wrapper) ends up meaning something very different here, because
+     convertToMath() makes the line's own container (.line.math-line, a
+     full-width "display: block" element — there is no separate inner
+     wrapper) double as that field's container. So the field's root-block
+     stretches to the ENTIRE width of the line (e.g. 684px), not to the
+     width of the few rendered characters ("k ="), even though the glyphs
+     themselves stay left-anchored (overflow: hidden) and look identical
+     either way. A result widget appended right after it as a plain DOM
+     sibling (appendMatrixResult()/appendFormulaResult()/
+     appendQuantityResult() above) then has zero room left in that one
+     inline formatting context and gets pushed down to a wrapped second
+     line — confirmed live (CDP) for both the matrix and quantity cases,
+     and formula shares the identical appendChild mechanism.
+     A plain scalar result never hits this: evaluateAndAppend()'s numeric
+     branch calls line.mathField.typedText(...), which inserts the result
+     AS CONTENT INSIDE the root-block itself, never as an external sibling
+     fighting it for line-box space.
+     The fix is scoped to .has-result (added by the three append*Result()
+     functions, removed by convertToMath()'s "edit" handler once every
+     result widget is gone) rather than applied to every math line
+     unconditionally, specifically so an ordinary line with NO result
+     shown keeps mathquill.css's own fixed-100%-width + overflow:hidden
+     behavior intact — confirmed live that a sufficiently long typed
+     expression (e.g. 250 digits) relies on exactly that to stay clipped
+     to the line's width (scrollWidth 2652px inside a 684px box) instead
+     of blowing out the page's horizontal width; width:auto unconditionally
+     would have silently broken that unrelated, currently-working case.
+     max-width: 100% is a deliberate belt-and-suspenders cap for the
+     (stacked-edge-case) combination of a result AND a pathologically
+     long expression on the same line: without it, a line in this state
+     would grow unbounded instead of staying clipped. */
+  .line.math-line.has-result .mq-root-block {
+    width: auto;
+    max-width: 100%;
+  }
   /* A graph line is the "y =" expression field stacked above its plot —
      see convertToGraph()/renderGraph(). Monochrome by design, the same
      as everything else on the page: the curve and axes are drawn in
@@ -4456,6 +4494,14 @@
       var wrap = buildFormulaResultEl(latex);
       line.el.appendChild(wrap);
       line.resultFormulaEl = wrap;
+      // See .has-result's own CSS comment (near .result-matrix/.result-
+      // formula/.result-quantity) for why this class exists — it's what
+      // lets the field's own mathquill.css-stretched root-block shrink
+      // back down to its actual content width so this widget has room
+      // to sit on the same line instead of wrapping below it. A no-op
+      // (harmless) on a non-math-line (e.g. a program block's own line)
+      // since the CSS rule it enables only matches .line.math-line too.
+      line.el.classList.add("has-result");
     }
     // Text-field counterpart of appendFormulaResult() above: the result
     // widget is inserted as the DOM sibling right after THIS segment's
@@ -4622,6 +4668,9 @@
       var wrap = buildMatrixResultEl(rows);
       line.el.appendChild(wrap);
       line.resultMatrixEl = wrap;
+      // See appendFormulaResult()'s own comment on this line, and
+      // .has-result's CSS comment, for why this is here.
+      line.el.classList.add("has-result");
     }
     // Text-field counterpart — see appendFormulaResultInline()'s own
     // comment, same pattern.
@@ -4704,6 +4753,9 @@
       var wrap = buildQuantityResultEl(quantity);
       line.el.appendChild(wrap);
       line.resultQuantityEl = wrap;
+      // See appendFormulaResult()'s own comment on this line, and
+      // .has-result's CSS comment, for why this is here.
+      line.el.classList.add("has-result");
     }
     // Text-field counterpart — see appendFormulaResultInline()'s own
     // comment, same pattern.
@@ -4804,6 +4856,16 @@
             // stale-widget cleanup on re-edit, or a stale "5 kg" would
             // keep sitting there after the expression producing it changed.
             if (line.resultQuantityEl) { line.resultQuantityEl.remove(); line.resultQuantityEl = null; }
+            // Drop .has-result (see its own CSS comment near
+            // .result-matrix/.result-formula/.result-quantity) once every
+            // result widget above is actually gone — not unconditionally
+            // on every edit — so a line with, say, a matrix result that
+            // then also picks up... (it can't actually hold two at once,
+            // but the three checks above are independent) never drops the
+            // class while one of the three might still be showing.
+            if (!line.resultMatrixEl && !line.resultFormulaEl && !line.resultQuantityEl) {
+              line.el.classList.remove("has-result");
+            }
             completionOnFieldEdited(mathField);
           }
         }
