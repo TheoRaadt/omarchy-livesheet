@@ -317,6 +317,13 @@ to it, e.g. `5*kg` or `3ft`:
   never shadowable
 - No Celsius/Fahrenheit or other additive-offset units — only
   multiplicative unit scaling (Kelvin only, for temperature)
+- A physical-quantity result always displays in **engineering
+  notation to 4 significant figures** — mantissa between 1 and 1000,
+  exponent a multiple of 3 (e.g. `k:=110kN/m` then `k=` shows
+  `110.0×10³ kg/s²`), with no `×10⁰` suffix when the exponent is zero
+  (e.g. `5*kg=` shows `5.000 kg`). This is specific to quantity
+  results — plain numbers, matrix entries, and statistics still show
+  their ordinary unformatted value
 
 `"` at the start of a line starts a **text field** — plain prose with
 any number of live, embedded math regions in it (Mathcad's own

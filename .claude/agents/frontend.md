@@ -942,3 +942,19 @@ the ones below already were.
      sorting-by-symbol-length-descending resolves every one
      correctly, rather than spot-checking only the cases named in the
      spec.
+- **2026-11-30** — Built `formatEngineeringQuantity(x)` (engineering
+  notation, 4 sig figs, for `buildQuantityResultEl()` only). The one
+  real subtlety: when normalizing a value into a mantissa/exponent
+  pair and THEN rounding the mantissa to N significant figures,
+  rounding itself can push the mantissa back out of the valid range
+  you just normalized it into (`999.96` rounds to `1000.0`, which
+  needs re-normalizing to `1.000×10^3`; `9.9996` rounds to `10.00`,
+  carrying a digit within the same tier). The fix is a loop that
+  re-checks the mantissa's magnitude AFTER `toFixed()`, not a one-shot
+  normalize-then-round. This is a general pattern for ANY
+  significant-figures/scientific-notation formatter, not specific to
+  this feature — worth remembering if another one gets added later.
+  Confirmed both directions are live-reachable (not just theoretical):
+  the 999.96 case was a required user-approved example, and the
+  symmetric sub-1 case from `log10()` floating-point noise
+  (`0.00099996`) was found while testing, not assumed safe.
