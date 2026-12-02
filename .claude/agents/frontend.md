@@ -1042,3 +1042,44 @@ the ones below already were.
      three existing silent catches," and fixing it for errors only would
      leave the identical matrix-result version of the same gap
      unaddressed anyway.
+- **2026-12-02** — Enabled matrix cells to hold unit-bearing quantities
+  (`5kg` in a cell) and routed every per-cell matrix arithmetic op
+  (scalar×matrix, matrix×matrix dot product, matrix÷scalar,
+  matrix±matrix) through `quantityBroadcast()` instead of a raw JS
+  operator, per an already-fully-scoped manager spec. Found a real,
+  previously-unreachable bug in `quantityBroadcast()` itself while
+  writing the Node-level test, not the live one: its `+`/`-` branch was
+  `if (!aIsQ || !bIsQ) throw ...`, which throws whenever EITHER side
+  isn't a quantity — including when NEITHER is. That's wrong (two plain
+  numbers added via this function should just collapse back to a plain
+  number, exactly as `quantityBroadcast`'s own `*`/`/` branches already
+  do), but it was never reachable before: `broadcast()`'s own dispatch
+  only ever calls `quantityBroadcast()` when `isQuantityValue(a) ||
+  isQuantityValue(b)` is already true, so a "both plain" `+`/`-` call
+  was structurally impossible until matrix±matrix started routing EVERY
+  cell pair through it unconditionally (per the spec's own "safe drop-in
+  replacement regardless of whether a cell holds a quantity" framing) —
+  at that point a plain-number-only matrix's own `+`/`-` would have
+  broken the required zero-regression check. Fixed by changing the
+  guard to `if (aIsQ !== bIsQ)` (XOR: throw only when exactly one side
+  is a quantity) — proven equivalent for both of the two previously-
+  reachable cases (one quantity+one plain still throws; both quantities
+  still proceeds to the dims check) before relying on it, the same
+  "prove zero regression risk before trusting a shared function's
+  behavior for a newly-reachable call shape" discipline
+  `livesheet-extend-evaluator` already documents for a new grammar
+  entry point — just applied here to a shared arithmetic helper's
+  branch logic instead. Lesson: when a manager spec asserts a shared
+  function "already correctly handles" some combination of inputs
+  (here: "number+number... collapses back to a plain number"), that's
+  a claim about the CURRENT, not necessarily EXPANDED, set of reachable
+  call shapes — verify it against the function's actual code for the
+  newly-reachable shape your own change introduces, don't take it on
+  faith just because the spec is otherwise precisely right (which it
+  was, everywhere else). Also: deliberately did NOT extend the scalar
+  guards (`typeof scalar === "number"` for scalar×matrix/matrix÷scalar)
+  to also accept `isQuantityValue(scalar)` — the spec never asked for
+  "quantity × matrix" (only matrix cells holding quantities), and
+  that combination has no required test case, so left it throwing the
+  existing generic "matrix arithmetic ... not supported" error rather
+  than guessing at unrequested, unverified behavior.

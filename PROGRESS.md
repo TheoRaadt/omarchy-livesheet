@@ -2642,3 +2642,89 @@ below was verified by building (`bin/build`), running the backend tests
     block whose statement is `5kg` → `"="` → clean `5.000kg` quantity
     widget, zero error; a plain-scalar program (`3+4=`) still gives
     `3+4=7`. `bin/build`/`bin/test` both still clean (7/7).
+
+- **2026-12-02 — Matrix cells may now hold a unit-bearing quantity
+  (e.g. `5kg`), with matrix arithmetic correctly combining units
+  per-cell.** User-reported: multiplying a variable-cell matrix by a
+  scalar worked fine for a plain dimensionless variable, but adding
+  units to that variable (`k:=5kg` instead of `k:=5`) turned the
+  reference into a misleading `"⚠ undefined variable M"` — nothing
+  was actually undefined; a matrix cell evaluating to a quantity has
+  always thrown `"a matrix cell cannot hold a unit-bearing quantity"`
+  inside `collectDefinitions()`'s matrix-building try/catch (a
+  deliberate v1 exclusion, documented at the time), and that specific,
+  informative error was silently swallowed by the SAME blanket catch
+  that skips genuinely malformed matrices — so the matrix never got
+  defined at all. Worse: if the matrix happened to be named after a
+  builtin unit letter (`A`, `C`, `N`, `T`, ...), there was no error at
+  all — the reference silently resolved to the builtin unit instead of
+  the matrix, computing a plausible-looking but completely wrong
+  answer (confirmed live: a matrix named `A` with quantity cells made
+  `A*2=` silently show `"2.000A"`, using the builtin Ampere constant).
+  - The manager presented this as a genuine product fork via
+    `AskUserQuestion` — add real support for quantities in matrix
+    cells (bigger, needs design), or just fix the misleading error for
+    now, leaving units-in-matrices unsupported — and the user chose
+    the full feature.
+  - Implemented by `frontend`, with the design scoped by the manager
+    first: removed the quantity-in-cell exclusion in
+    `collectDefinitions()` and the blanket quantity rejection at the
+    top of `broadcast()`'s matrix branch; routed every per-cell
+    arithmetic op (scalar×matrix, matrix×matrix's row-dot-column,
+    matrix÷scalar, matrix±matrix) through the existing
+    `quantityBroadcast(a, b, op, opName)` helper (already used for
+    plain scalar quantity arithmetic) instead of a raw JS operator —
+    it already handles quantity+quantity (dims must match), quantity+
+    number (throws — no sensible meaning), and number+number
+    (collapses back to a plain number via `collapseIfDimensionless()`),
+    so it's a safe drop-in regardless of what a given cell holds. The
+    matrix×matrix dot-product sum had to seed its running total from
+    the FIRST term itself rather than a plain `0` accumulator —
+    `quantityBroadcast(0, quantityTerm, add, "+")` would otherwise
+    wrongly throw the "plain number + quantity" error the instant any
+    term carries units.
+  - **Bug found and fixed along the way (not newly introduced by this
+    feature, but only reachable once it shipped):**
+    `quantityBroadcast()`'s `+`/`-` branch was
+    `if (!aIsQ || !bIsQ) throw ...`, which throws whenever EITHER side
+    isn't a quantity — including when NEITHER is. This was
+    unreachable before (`broadcast()` only ever called
+    `quantityBroadcast()` when at least one operand was already known
+    to be a quantity), but matrix±matrix now calls it unconditionally
+    per cell pair, so a plain-number-only matrix addition would have
+    broken. Fixed to `if (aIsQ !== bIsQ) throw ...` (XOR — throw only
+    when exactly one side is a quantity), verified behaviorally
+    identical for both previously-reachable cases.
+  - Matrix result display (`buildMatrixResultEl()`) now renders a
+    quantity cell with the same number+unit-suffix structure
+    `buildQuantityResultEl()` already uses for a whole-line result
+    (the shared label/displayValue logic was factored out into
+    `quantityDisplayParts()`), instead of calling `formatNumber()` on
+    a quantity object (which throws "not finite" — the same bug class
+    as the program-block quantity fix earlier the same day).
+  - `det`/`trace`/`rank`/`inverse`/`eigenvals` deliberately still
+    reject a matrix with unit-bearing cells — each does raw numeric
+    elimination (`Math.abs`, `*=`, `-=`, `/`) that would silently
+    produce NaN/garbage on a quantity object, not a dims-aware
+    rewrite (determinant/inverse/eigenvalues of a unit-bearing matrix
+    is a real, much bigger question — e.g. what unit does a 3×3
+    determinant of mixed-unit cells even have — deliberately left
+    unscoped, not assumed in). Each now throws a clear, named
+    `"<fn>: a matrix with unit-bearing cells is not supported"` error
+    upfront instead. `^T` (transpose) needed no change — it only
+    reorders cells, never computes on them.
+  - Independently re-verified by the manager (fresh browser tab, a
+    from-scratch script, not reusing the subagent's own test):
+    `M:=[[k,-k],[-k,k]]` for `k:=5kg`, `M*2=` → correct matrix result,
+    each cell `±10.00kg`; `N:=[[k,k],[k,k]]`, `M+N=` → correct
+    (`10.00kg`, `0kg`, `0kg`, `10.00kg` — the zero cell still
+    correctly unit-tagged, not a bare `0`); a mismatched-units matrix
+    addition (mass cells + length cells) → real
+    `"⚠ cannot add/subtract quantities with different units"` error;
+    `det(M)`/`trace(M)`/`rank(M)` on the quantity matrix → each shows
+    the new clear rejection; the same three on a plain-number matrix
+    `P` → unaffected (`det(P)=-2`, `trace(P)=5`, `rank(P)=2`); `M^T=`
+    → correct transposed quantity matrix, not rejected; full
+    plain-number regression on `P`/`Q` (scalar×, matrix×, `+`, `-`,
+    `/scalar`, `^T`) → all unchanged from before this feature.
+    `bin/build`/`bin/test` both clean (7/7).

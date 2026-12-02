@@ -47,6 +47,19 @@ result wrongly showed "not finite", and two stale comments — all
 fixed and independently re-verified, see `PROGRESS.md`. Two new
 user-reported gaps queued below: `End`/`Home` not reaching the real
 end/start of a line, and `PageUp`/`PageDown` doing nothing useful.
+Also shipped 2026-12-02, same day: matrix cells may now hold a
+unit-bearing quantity (e.g. `5kg`), with `+`/`-`/scalar-or-matrix
+`*`/scalar `/` all correctly combining units per-cell the same way
+plain scalar arithmetic already does (mismatched units on `+`/`-`
+throw a clear error, same as the existing dimension-mismatch
+errors) — `det`/`trace`/`rank`/`inverse`/`eigenvals` deliberately
+still reject a matrix with unit-bearing cells (a clear, named error,
+not silent NaN) rather than attempt a dims-aware rewrite of each;
+`^T` (transpose) was already safe unchanged, since it only reorders
+cells. See `PROGRESS.md` for the full writeup. The unnamed/inline
+matrix literal item just below remains open and unrelated — that's
+about typing `[...]` directly in an expression without naming it
+first, a separate gap from unit support.
 Nothing else is currently queued beyond the always-out-of-scope
 notes and the known rough edges below.
 
