@@ -1745,6 +1745,55 @@ below was verified by building (`bin/build`), running the backend tests
     results by hand, the named dimension-mismatch error, and confirmed
     `A+A`/`A-A`/`\frac{A}{2}` still throw the original message and
     `2\cdot A` still scalar-multiplies correctly.
+- **Matrix `+`/`-` (elementwise) and matrix÷scalar — 2026-12-02,** the
+  direct follow-on the user asked for right after matrix×matrix
+  landed ("also add all matrix arithmetic that is possible").
+  - **In scope**: `A+B`/`A-B` (elementwise, requires IDENTICAL
+    dimensions on both sides — a mismatch throws a named error citing
+    both shapes, e.g. `"matrix addition requires both matrices to have
+    the same dimensions (2x2 vs 2x3)"`) and `A/2` (matrix÷scalar,
+    elementwise — the natural counterpart of the already-shipped
+    scalar×matrix).
+  - **Deliberately still out of scope, decided by the manager before
+    delegating, not guessed at by the implementer**: scalar÷matrix
+    (`2/A`) has no established elementwise meaning; matrix÷matrix
+    (`A/B`) is ambiguous between a left-inverse (`A*B^-1`) and
+    right-inverse (`B^-1*A`) reading, which differ since matrix
+    multiplication isn't commutative — a user who wants either can
+    already write it explicitly via the existing `^-1`; and
+    scalar±matrix (`A+5`, `5-A`) has no standard meaning either. All
+    three still fall through to the original generic "matrix
+    arithmetic ... is not supported" error, confirmed unchanged rather
+    than assumed.
+  - `opName` was already correctly threaded through `broadcast()`'s
+    call sites for `+`/`-`/`\div`/`\frac` before this work started — no
+    grammar/call-site changes were needed, the entire change is
+    contained inside `broadcast()` itself.
+  - One real implementation slip caught by the Node-level test before
+    it ever reached live verification: the matrix÷scalar code was
+    first pasted inside the existing `opName === "*"` block by
+    mistake, so `D/2` silently fell through to the generic throw
+    instead of dividing — moved into its own `opName === "/"` branch
+    once the test caught it.
+  - Verified with a Node-level extraction (hand-computed:
+    `[[1,2],[3,4]]+[[5,6],[7,8]] = [[6,8],[10,12]]`; same pair
+    subtracted `= [[-4,-4],[-4,-4]]`; a 2×2 vs 2×3 mismatch throwing
+    with both shapes named for both `+` and `-`; `[[2,4],[6,8]]/2 =
+    [[1,2],[3,4]]`; confirmed `2/A`, `A/B`, `A+5`, `5-A` all still
+    throw the original unchanged message) and live, building real
+    named matrices through the app's own matrix-entry keyboard path.
+    `bin/build`/`bin/test` clean (7/7) — a `notebook.html`-only change.
+    `README.md` and the F1 help overlay's Matrices table updated to
+    document the larger supported set and explain, with reasons, why
+    the three remaining cases stay unsupported.
+    **Independently re-verified by the manager**: read the full diff
+    directly, reran `bin/build`/`bin/test` (clean, 7/7), then a
+    separate headless-Chromium/CDP session calling `evaluateLatex()`
+    directly (using variable names that don't collide with the app's
+    own built-in unit constants, unlike the implementing session's
+    first attempt — see its own lessons-learned entry) — reproduced
+    every result above by hand, including the still-unsupported cases
+    and a matrix-multiplication/scalar-multiplication regression check.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully

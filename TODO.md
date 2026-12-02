@@ -29,12 +29,15 @@ user-chosen scope boundary; see `PROGRESS.md`). Also shipped
 (a pre-existing rough edge, now closed), `Ctrl+Shift+1`/`2`/`3` as
 a layout-independent alternative to the typed `"# "`/`"## "`/`"### "`
 heading trigger (a user's keyboard layout doesn't produce `#` on
-Shift+3 at all), and real matrix×matrix multiplication via `*`
+Shift+3 at all), real matrix×matrix multiplication via `*`
 (scalar×matrix shipped 2026-11-25, but matrix×matrix was never
 implemented and this was never tracked as a follow-on until a user
-hit it live — see `PROGRESS.md`). Nothing is currently queued beyond
-the always-out-of-scope notes and the one remaining known rough edge
-below.
+hit it live), and matrix `+`/`-` (elementwise, same dimensions
+required) plus matrix÷scalar — see `PROGRESS.md`. Scalar÷matrix,
+matrix÷matrix, and scalar±matrix remain deliberately unsupported (no
+single standard mathematical meaning). Nothing is currently queued
+beyond the always-out-of-scope notes and the one remaining known
+rough edge below.
 
 ## Open
 

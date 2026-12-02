@@ -983,3 +983,31 @@ the ones below already were.
   not a MathQuill field — and `createPendingLine()`/`revertToPending()`
   already stamp `el._line` unconditionally, so that lookup works on the
   very first keystroke with zero additional plumbing.
+- **2026-12-02** — Added matrix+matrix, matrix-matrix (elementwise,
+  same-dimensions-required), and matrix/scalar to `broadcast()`
+  (already had scalar*matrix and matrix*matrix from the prior session).
+  `opName` turned out to already be wired through every `+`/`-`/`/`
+  call site (`parseExpr`'s `eat("+")`/`eat("-")`, `parseTerm`'s
+  `eat("\\div")`, and `\frac`'s own branch in `parseAtom` — the one a
+  typed `/` actually produces) — no grammar plumbing was needed, just
+  new branches inside `broadcast()` itself. Two test-harness traps hit
+  while live-verifying (neither was an app bug, both cost a debugging
+  round-trip before being clear): (1) naming test matrices `A`/`C`
+  silently collided with this app's own built-in unit variables
+  (Ampere/Coulomb — see `freshBuiltinVars()`), so `collectDefinitions`
+  never saw the matrix definition at all and every expression using
+  them failed with "undefined variable" even though the matrix itself
+  was built correctly — picking matrix names head-on without checking
+  `freshBuiltinVars()`'s own key list first will hit this again; (2)
+  `convertMathToMatrix()`/`convertToMatrix()` already create row 0
+  with ONE empty cell of its own (and focus it) — a test loop that
+  also calls `addCellToRow()` for that same (row 0, col 0) position
+  appends a SECOND cell instead of filling the first, silently shifting
+  every value one column right and leaving an empty leading cell
+  (`cell.latex() === ""`), which then throws "unexpected token at 0"
+  only once that cell is actually evaluated (e.g. by a later
+  `collectDefinitions()` scan) — not at matrix-build time, so it looks
+  unrelated to the real cause until you print `cell.latex()` for every
+  cell and notice the leading empty one. Fix: reuse
+  `line.rows[0][0]` (the cell `convertMathToMatrix` already made) for
+  the first value instead of calling `addCellToRow` for it too.

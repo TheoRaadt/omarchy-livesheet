@@ -579,7 +579,10 @@
         <tr><td><code>Backspace</code></td><td>Removes an empty trailing cell; empties a 1×1 matrix back to a plain line</td></tr>
         <tr><td><code>Enter</code></td><td>Finish the matrix, start a new line below it</td></tr>
         <tr><td><code>A:[</code></td><td>Names the matrix (only right after <code>A:=</code> with nothing else typed) — makes it a real value</td></tr>
-        <tr><td><code>2*A</code> / <code>A*2</code> / <code>A*B</code></td><td>Scalar multiplication (elementwise), or real matrix multiplication between two matrices (columns of the left must match rows of the right); <code>+</code>/<code>-</code>/division between two matrices is unsupported</td></tr>
+        <tr><td><code>2*A</code> / <code>A*2</code> / <code>A/2</code></td><td>Scalar multiplication/division, elementwise</td></tr>
+        <tr><td><code>A*B</code></td><td>Real matrix multiplication (columns of the left must match rows of the right)</td></tr>
+        <tr><td><code>A+B</code> / <code>A-B</code></td><td>Elementwise addition/subtraction (both matrices must have identical dimensions)</td></tr>
+        <tr><td><code>2/A</code> / <code>A/B</code></td><td>Unsupported — no single standard meaning (division by a matrix; use <code>A^-1</code> explicitly for a matrix division you have in mind)</td></tr>
         <tr><td><code>det(A)</code>, <code>trace(A)</code>, <code>A^T</code>, <code>A^-1</code></td><td>Determinant, trace, transpose, inverse (square matrices, except transpose)</td></tr>
         <tr><td><code>solve(expr,x)</code> / <code>solve(A,b)</code></td><td>Solve one equation for <code>x</code>, or the linear system <code>Ax=b</code></td></tr>
         <tr><td><code>mean(A) median(A) mode(A) variance(A) stdev(A) sum(A)</code></td><td>Statistics over the flattened matrix (population variance/stdev, divide-by-n; mode ties go to the smallest value; <code>sum</code> of an empty collection is <code>0</code>, unlike the others)</td></tr>
@@ -859,16 +862,20 @@
       // thrown error — technically harmless since formatNumber()'s
       // isFinite() check would still catch it, but a worse message).
       //
-      // The deliberate exceptions, both gated on opName === "*": a plain
-      // number times a matrix (either order — "2*A" or "A*2", including
-      // implicit-multiplication juxtaposition like "2A") is scalar
-      // multiplication; a matrix times a matrix is real linear-algebra
-      // matrix multiplication (row times column — see below). Both are
-      // basic/expected enough to support even though general matrix
-      // arithmetic (+, -, any /) still isn't. opName is only ever passed
-      // as "*" by parseTerm()'s multiplication branches below, so every
-      // other operator falls straight through to the throw exactly as
-      // before.
+      // The deliberate exceptions: a plain number times a matrix (either
+      // order — "2*A" or "A*2", including implicit-multiplication
+      // juxtaposition like "2A") is scalar multiplication; a matrix times
+      // a matrix is real linear-algebra matrix multiplication (row times
+      // column — see below). Matrix+matrix and matrix-matrix (elementwise,
+      // same dimensions required) are supported too, as is matrix/scalar
+      // (elementwise division by a number). Deliberately still NOT
+      // supported, because none has a single standard mathematical
+      // meaning: scalar+matrix/scalar-matrix (not standard — falls
+      // through to the generic throw below), scalar/matrix (no
+      // established elementwise meaning), and matrix/matrix (ambiguous
+      // between a left-inverse A*B^-1 and right-inverse B^-1*A reading,
+      // which differ since matrix multiplication isn't commutative — a
+      // user who wants either can already write it explicitly via ^-1).
       if (isMatrixValue(a) || isMatrixValue(b)) {
         // A quantity (see makeQuantity()/isQuantityValue() above) mixed
         // into a matrix operation is explicitly rejected, not attempted
@@ -913,6 +920,38 @@
               result.push(row);
             }
             return makeMatrix(result);
+          }
+        } else if (opName === "/") {
+          // Matrix divided by a plain scalar (either order doesn't apply
+          // here — "2/A", scalar divided by a matrix, has no established
+          // elementwise meaning and is intentionally left unhandled,
+          // falling through to the generic throw below, same as
+          // matrix/matrix). Only matrix/scalar (elementwise divide every
+          // cell by the number) is handled — the natural counterpart of
+          // scalar*matrix above.
+          if (isMatrixValue(a) && typeof b === "number") {
+            return makeMatrix(a.rows.map(function (row) {
+              return row.map(function (cell) { return cell / b; });
+            }));
+          }
+        } else if (opName === "+" || opName === "-") {
+          // Elementwise addition/subtraction, matrix+matrix only — a
+          // plain-number operand on either side falls through to the
+          // generic throw below (no standard scalar+matrix meaning),
+          // same scoping rule as scalar/matrix above.
+          if (isMatrixValue(a) && isMatrixValue(b)) {
+            var aRows = a.rows.length, aCols = a.rows.length ? a.rows[0].length : 0;
+            var bRows = b.rows.length, bCols = b.rows.length ? b.rows[0].length : 0;
+            if (aRows !== bRows || aCols !== bCols) {
+              throw new Error("matrix " + (opName === "+" ? "addition" : "subtraction") +
+                " requires both matrices to have the same dimensions (" +
+                aRows + "x" + aCols + " vs " + bRows + "x" + bCols + ")");
+            }
+            return makeMatrix(a.rows.map(function (row, i) {
+              return row.map(function (cell, j) {
+                return opName === "+" ? cell + b.rows[i][j] : cell - b.rows[i][j];
+              });
+            }));
           }
         }
         throw new Error("matrix arithmetic (other than ^T, ^-1, det, trace) is not supported");
