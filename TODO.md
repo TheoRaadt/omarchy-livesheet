@@ -32,12 +32,13 @@ heading trigger (a user's keyboard layout doesn't produce `#` on
 Shift+3 at all), real matrix×matrix multiplication via `*`
 (scalar×matrix shipped 2026-11-25, but matrix×matrix was never
 implemented and this was never tracked as a follow-on until a user
-hit it live), and matrix `+`/`-` (elementwise, same dimensions
-required) plus matrix÷scalar — see `PROGRESS.md`. Scalar÷matrix,
-matrix÷matrix, and scalar±matrix remain deliberately unsupported (no
-single standard mathematical meaning). Nothing is currently queued
-beyond the always-out-of-scope notes and the one remaining known
-rough edge below.
+hit it live), matrix `+`/`-` (elementwise, same dimensions required)
+plus matrix÷scalar, and visible error feedback for any failed `"="`
+evaluation (previously silent everywhere, app-wide — see
+`PROGRESS.md`). Scalar÷matrix, matrix÷matrix, and scalar±matrix
+remain deliberately unsupported (no single standard mathematical
+meaning). Nothing is currently queued beyond the always-out-of-scope
+notes and the known rough edges below.
 
 ## Open
 
@@ -145,4 +146,13 @@ rough edge below.
 - A structure that's been typed into at all still can't be one-shot
   deleted via Backspace — intentional safety scope (see `PROGRESS.md`),
   not a gap.
+- `createProgramField()`'s own `edit` handler has never cleared a
+  stale `resultMatrixEl` (unlike `convertToMath()`'s own handler,
+  which clears all four result-widget types on edit) — a program
+  block that shows a matrix or error result and then gets edited
+  leaves the stale widget sitting there forever. Pre-existing, found
+  while adding visible error feedback (2026-12-02), not caused by it —
+  flagged rather than fixed as a drive-by, since fixing it for errors
+  alone would leave the identical matrix-result version of the same
+  gap unaddressed.
 

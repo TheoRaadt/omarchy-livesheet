@@ -53,7 +53,10 @@ Inside a math field:
 - `=` evaluates everything typed so far on the line into a number, e.g.
   the cube-root template filled with `3` and `27` followed by `=` shows
   `= 3`. It also resolves variables defined on earlier lines — `a:3` then
-  `b:27` then the *a*-th root of `b` followed by `=` also gives `3`
+  `b:27` then the *a*-th root of `b` followed by `=` also gives `3`. If
+  evaluation fails (an undefined variable, an incompatible matrix shape,
+  ...), the specific reason is shown right after the `=` (e.g. `⚠
+  undefined variable x`) instead of nothing appearing to happen
 - `e` and `π` (type `π` via `Ctrl+P`, see Greek letters below) are
   built-in constants — no definition needed, e.g. `e=` gives
   `= 2.718282` and `\pi=` gives `= 3.141593`. Still ordinary identifiers

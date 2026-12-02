@@ -1011,3 +1011,34 @@ the ones below already were.
   cell and notice the leading empty one. Fix: reuse
   `line.rows[0][0]` (the cell `convertMathToMatrix` already made) for
   the first value instead of calling `addCellToRow` for it too.
+- **2026-12-02** — Added the visible "⚠ <message>" error widget for a
+  failed "=" evaluation (`appendErrorResult()`/`appendErrorResultInline()`,
+  a fourth sibling alongside the existing matrix/formula/quantity result
+  widgets, wired into all three existing silent `catch`es in
+  `evaluateAndAppend()`/`evaluateAndAppendInline()`/
+  `evaluateProgramAndAppend()`). Two things worth remembering for next
+  time:
+  1. **A "named matrix" test line can't be built by replaying `"["`
+     through `insertChar()`** — `insertChar()` has no `"["` branch at
+     all; `A:[` only converts to a real matrix via a *document-level*
+     keydown check (`e.key === "["` + `parseDefinitionLHS()` confirming
+     the field shows exactly `"name:="` so far — see the global keydown
+     listener, not `insertChar()`), which a direct JS call bypasses
+     entirely. To build a named matrix for a live test without going
+     through real keystrokes, call `convertMathToMatrix(line, name)`
+     directly after typing `"name:"` via `insertChar`, then
+     `addRow()`/`addCellToRow()` for the rest — reusing `line.rows[0][0]`
+     for the first cell per this file's own 2026-12-02 matrix-arithmetic
+     lesson just above.
+  2. **Found a real, pre-existing, out-of-scope gap while live-testing
+     the program-block case**: `createProgramField()`'s own `edit`
+     handler (unlike `convertToMath()`'s) never clears a stale
+     `progLine.resultMatrixEl`/now `resultErrorEl` — a program line that
+     shows a matrix or error result and is then edited keeps the stale
+     widget sitting there forever. Confirmed by reading the handler, not
+     by hitting it live (this task's own verification never edited a
+     program line after showing a result). Flagged to the manager rather
+     than fixed — out of scope for "wire the error display into the
+     three existing silent catches," and fixing it for errors only would
+     leave the identical matrix-result version of the same gap
+     unaddressed anyway.

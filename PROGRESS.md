@@ -1794,6 +1794,77 @@ below was verified by building (`bin/build`), running the backend tests
     first attempt — see its own lessons-learned entry) — reproduced
     every result above by hand, including the still-unsupported cases
     and a matrix-multiplication/scalar-multiplication regression check.
+- **Visible error feedback for a failed `"="` evaluation — 2026-12-02.**
+  Long-standing, deliberate design across the WHOLE app: every thrown
+  evaluation error (`evaluateLatex()`, `differentiate()`, `integrate()`,
+  `runProgram()`, and everything they call) was caught and completely
+  silently swallowed — the line just kept its typed `"="` with nothing
+  after it, no matter what went wrong. Surfaced when the user hit the
+  matrix-dimension-mismatch case above and, correctly, couldn't tell
+  whether anything had even tried to happen. Scope resolved via
+  `AskUserQuestion` (twice — first whether to add visible feedback at
+  all, then exactly how to display it, with a concrete before/after
+  preview) since this app is keyboard-only by design, ruling out a
+  hover tooltip outright.
+  - **Approved design**: the thrown `Error`'s own `.message` shown
+    verbatim, prefixed with `⚠`, as inline text right after the `=` —
+    not a generic "error" tag, not a tooltip. Every real throw site in
+    this codebase already carries a specific, human-readable message
+    ("undefined variable x", "matrix multiplication requires the left
+    matrix's column count (2) to equal the right matrix's row count
+    (1)", ...) — this surfaces exactly that, no new message wording or
+    validation logic added anywhere.
+  - New `--error` CSS custom property, following the exact `--bg`/
+    `--ink` fallback convention: an explicit `#b3261e` in `html.paper`
+    (light paper), a separate literal `#ff6b6b` fallback at the one use
+    site for the dark-sheet default — picked for legibility against
+    each background respectively, not a single color assumed to work
+    unmodified in both.
+  - New `appendErrorResult()`/`appendErrorResultInline()` (plus a
+    shared `buildErrorResultEl()` and a defensive `errorMessageOf()`
+    extractor), mirroring the existing `appendMatrixResult()`/
+    `appendFormulaResult()`/`appendQuantityResult()` trio's own DOM
+    pattern exactly — tracked as `line.resultErrorEl`, added to the
+    SAME `has-result`-class/stale-widget-cleanup logic in
+    `convertToMath()`'s `edit` handler as the other three (load-bearing
+    for the matrix/formula/quantity line-wrap fix shipped earlier
+    today — an error message is exactly the same kind of appended DOM
+    sibling that bug affected, so it needed the identical fix, not a
+    parallel one).
+  - Wired into all four places that had a silent catch: `evaluateAndAppend()`'s
+    3 catches (derivative/integral/main), `evaluateAndAppendInline()`'s
+    matching 3, and `evaluateProgramAndAppend()`'s 1 — no throw sites,
+    error wording, or evaluation logic touched anywhere, only the
+    append/catch sites and the edit-handler cleanup.
+  - **Flagged, not fixed (explicitly out of scope)**: `createProgramField()`'s
+    own `edit` handler has never cleared a stale `resultMatrixEl` (only
+    calls `completionOnFieldEdited()`) — a program block showing a
+    matrix or now error result, then edited, leaves the stale widget
+    sitting there forever. Pre-existing, predates this session, not one
+    of the four named silent catches — flagged for a future pass rather
+    than fixed as a drive-by (fixing it for errors alone would leave
+    the identical matrix-result version of the same gap unaddressed).
+  - Verified `bin/build`/`bin/test` clean (7/7), and live
+    (`claude-in-chrome`): the exact reported case renders the full
+    message after `=`; editing the line clears the widget (same
+    lifecycle as the other three); `2+3=` unaffected; a plain
+    `undefined variable` error, a program-block error, and a text-field
+    inline-region error all show correctly; confirmed the error widget
+    sits on the SAME line as the field even for the long matrix message
+    (the has-result/mq-root-block fix applying correctly, not just
+    assumed); both themes' `--error` value confirmed via
+    `getComputedStyle`. **Independently re-verified by the manager**:
+    read the full diff directly, reran `bin/build`/`bin/test` (clean,
+    7/7), then a separate headless-Chromium/CDP session — rather than
+    fight the same matrix-entry-UI construction trap the implementing
+    session had already hit and documented, fabricated real
+    `{type:"matrix", name, rows}` line objects directly into the
+    document's own `lines` array (the exact shape `collectDefinitions()`
+    reads), confirming the genuine `collectDefinitions()` →
+    `evaluateLatex()` → `evaluateAndAppend()` → `appendErrorResult()`
+    pipeline end to end: the widget showed the exact dimension-mismatch
+    message, italic, correctly colored, sitting on the same line as the
+    field (fieldTop/errTop within 2px) rather than wrapped below.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully

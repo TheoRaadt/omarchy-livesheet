@@ -26,6 +26,10 @@
   html.paper {
     --bg: #ffffff;
     --ink: #111111;
+    /* See .result-error's own comment for why this exists and how the
+       two values (this one, and the fallback literal everywhere
+       var(--error, ...) is actually used) were picked. */
+    --error: #b3261e;
   }
   /* Shared by .help-overlay's own width and body.help-open's reserved
      space below, so the dock and the room made for it never drift out
@@ -241,7 +245,27 @@
     font-style: normal;
     opacity: 0.75;
   }
-  /* The actual bug fix for all three result widgets just above: mathquill.css's
+  /* A FAILED "=" evaluation's own thrown Error message (see
+     appendErrorResult()) — same inline-next-to-the-field placement
+     convention as the three result widgets above, but for the "this
+     couldn't be evaluated" case that used to just silently leave the
+     "=" with nothing after it. Styled distinctly from an actual result
+     (italic, a dedicated --error color) so it reads as a warning, not
+     a number. No existing --error/--danger/--accent custom property
+     existed in this file to reuse — added --error following the exact
+     same convention html.paper's own --bg/--ink already use: an
+     explicit value in html.paper (light paper, where a lighter red
+     would wash out against the white background) and a separate
+     literal fallback here for the no-class dark-sheet default (where
+     that same darker red would be too low-contrast against the near-
+     black background) — never a single color meant to work
+     unmodified in both. */
+  .result-error {
+    margin-left: 8px;
+    font-style: italic;
+    color: var(--error, #ff6b6b);
+  }
+  /* The actual bug fix for all four result widgets just above: mathquill.css's
      own ".mq-root-block { width: 100%; }" (written for the ordinary MathQuill
      usage of a small bordered field box that should simply fill ITS OWN
      wrapper) ends up meaning something very different here, because
@@ -253,15 +277,16 @@
      themselves stay left-anchored (overflow: hidden) and look identical
      either way. A result widget appended right after it as a plain DOM
      sibling (appendMatrixResult()/appendFormulaResult()/
-     appendQuantityResult() above) then has zero room left in that one
-     inline formatting context and gets pushed down to a wrapped second
-     line — confirmed live (CDP) for both the matrix and quantity cases,
-     and formula shares the identical appendChild mechanism.
+     appendQuantityResult()/appendErrorResult() above) then has zero
+     room left in that one inline formatting context and gets pushed
+     down to a wrapped second line — confirmed live (CDP) for both the
+     matrix and quantity cases, and formula/error share the identical
+     appendChild mechanism.
      A plain scalar result never hits this: evaluateAndAppend()'s numeric
      branch calls line.mathField.typedText(...), which inserts the result
      AS CONTENT INSIDE the root-block itself, never as an external sibling
      fighting it for line-box space.
-     The fix is scoped to .has-result (added by the three append*Result()
+     The fix is scoped to .has-result (added by the four append*Result()
      functions, removed by convertToMath()'s "edit" handler once every
      result widget is gone) rather than applied to every math line
      unconditionally, specifically so an ordinary line with NO result
@@ -556,7 +581,7 @@
         <tr><td><code>/</code></td><td>Fraction (Tab/Shift+Tab between numerator and denominator)</td></tr>
         <tr><td><code>\</code></td><td>Square root</td></tr>
         <tr><td><code>Shift+\</code> (<code>|</code>)</td><td>Nth root (index, then radicand)</td></tr>
-        <tr><td><code>=</code></td><td>Evaluate the line</td></tr>
+        <tr><td><code>=</code></td><td>Evaluate the line — a failed evaluation shows <code>⚠</code> and the specific reason (e.g. an undefined variable, or an incompatible matrix shape) right after the <code>=</code> instead of nothing</td></tr>
         <tr><td><code>e</code>, <code>Ctrl+P</code> (π)</td><td>Built-in constants — no definition needed</td></tr>
         <tr><td>Name + <code>(</code></td><td><code>sin cos tan sec csc cot</code>, their <code>arc-</code> inverses, the <code>-h</code> hyperbolic forms and their inverses, plus <code>ln</code>, <code>log</code>, <code>exp</code> — just type the name</td></tr>
         <tr><td><code>n!</code></td><td>Postfix factorial (not a function call) — non-negative integers only; binds tighter than unary minus and <code>^</code> (<code>-5!</code> = <code>-(5!)</code>, <code>2^3!</code> = <code>2^(3!)</code>)</td></tr>
@@ -4661,7 +4686,7 @@
           var tree = parseLatexToTree(deriv.exprLatex);
           var dtree = simplifyTree(differentiate(tree, deriv.varName));
           appendFormulaResult(line, treeToLatex(dtree));
-        } catch (e) { /* leave just the "=" , same as a numeric failure */ }
+        } catch (e) { appendErrorResult(line, errorMessageOf(e)); }
         return;
       }
       var integ = matchIntegralTrigger(exprLatex);
@@ -4670,7 +4695,7 @@
           var itree = parseLatexToTree(integ.exprLatex);
           var rtree = simplifyTree(integrate(itree, integ.varName));
           appendFormulaResult(line, treeToLatex(rtree));
-        } catch (e) { /* leave just the "=" , same as a numeric/derivative failure */ }
+        } catch (e) { appendErrorResult(line, errorMessageOf(e)); }
         return;
       }
       try {
@@ -4688,7 +4713,7 @@
         if (isMatrixValue(result)) appendMatrixResult(line, result.rows);
         else if (isQuantityValue(result)) appendQuantityResult(line, result);
         else line.mathField.typedText(formatNumber(result));
-      } catch (e) { /* leave just the "=" */ }
+      } catch (e) { appendErrorResult(line, errorMessageOf(e)); }
     }
 
     // Text-field counterpart of evaluateAndAppend() above (the
@@ -4710,7 +4735,7 @@
           var tree = parseLatexToTree(deriv.exprLatex);
           var dtree = simplifyTree(differentiate(tree, deriv.varName));
           appendFormulaResultInline(seg, treeToLatex(dtree));
-        } catch (e) { /* leave just the "=" , same as a numeric failure */ }
+        } catch (e) { appendErrorResultInline(seg, errorMessageOf(e)); }
         return;
       }
       var integ = matchIntegralTrigger(exprLatex);
@@ -4719,7 +4744,7 @@
           var itree = parseLatexToTree(integ.exprLatex);
           var rtree = simplifyTree(integrate(itree, integ.varName));
           appendFormulaResultInline(seg, treeToLatex(rtree));
-        } catch (e) { /* leave just the "=" , same as a numeric/derivative failure */ }
+        } catch (e) { appendErrorResultInline(seg, errorMessageOf(e)); }
         return;
       }
       try {
@@ -4732,7 +4757,7 @@
         if (isMatrixValue(result)) appendMatrixResultInline(seg, result.rows);
         else if (isQuantityValue(result)) appendQuantityResultInline(seg, result);
         else seg.field.typedText(formatNumber(result));
-      } catch (e) { /* leave just the "=" */ }
+      } catch (e) { appendErrorResultInline(seg, errorMessageOf(e)); }
     }
 
     // Renders a matrix-valued "=" result (transpose(A), A^T, A^-1, ...)
@@ -4890,6 +4915,54 @@
       seg.resultEl = wrap;
     }
 
+    // Renders a FAILED "=" evaluation's own thrown Error — same inline-
+    // next-to-the-field placement convention as appendMatrixResult()/
+    // appendFormulaResult()/appendQuantityResult() above, but surfacing
+    // the specific reason evaluation couldn't produce a result instead
+    // of a value. Every real throw site this reaches (evaluateLatex(),
+    // differentiate(), integrate(), runProgram(), and everything they
+    // call) already carries a specific, human-readable .message
+    // ("undefined variable x", "matrix multiplication requires the left
+    // matrix's column count (2) to equal the right matrix's row count
+    // (1)", ...) — this surfaces that message VERBATIM, prefixed with a
+    // warning glyph, rather than inventing a new message format or any
+    // new validation. Before this, every one of these catches silently
+    // left just the "=" with nothing after it, which looked exactly
+    // like "nothing happened" rather than "this specific, already-known
+    // thing went wrong."
+    function buildErrorResultEl(message) {
+      var wrap = document.createElement("span");
+      wrap.className = "result-error";
+      wrap.textContent = "⚠ " + message;
+      return wrap;
+    }
+    function appendErrorResult(line, message) {
+      var wrap = buildErrorResultEl(message);
+      line.el.appendChild(wrap);
+      line.resultErrorEl = wrap;
+      // See appendFormulaResult()'s own comment on this line, and
+      // .has-result's CSS comment, for why this is here.
+      line.el.classList.add("has-result");
+    }
+    // Text-field counterpart — see appendFormulaResultInline()'s own
+    // comment, same pattern: tracked on seg.resultEl, the single field
+    // every inline result kind (matrix/formula/quantity/error) shares,
+    // since one segment can only ever show one result widget at a time.
+    function appendErrorResultInline(seg, message) {
+      var wrap = buildErrorResultEl(message);
+      seg.el.after(wrap);
+      seg.resultEl = wrap;
+    }
+    // Pulls a human-readable string out of whatever evaluateLatex()/
+    // differentiate()/integrate()/runProgram() threw. Every real throw
+    // site in this file throws a genuine Error with a specific .message
+    // (see this function's own callers' comments) — this is only a
+    // defensive fallback for the unexpected case of something else
+    // (a raw string, etc.) being thrown instead, not an expected path.
+    function errorMessageOf(e) {
+      return (e && e.message) ? e.message : String(e);
+    }
+
     // The single place that types one character into a math line's field,
     // used both for live keystrokes (the global listener below) and for
     // replaying a pending line's buffered text once it's decided to become
@@ -4981,14 +5054,21 @@
             // stale-widget cleanup on re-edit, or a stale "5 kg" would
             // keep sitting there after the expression producing it changed.
             if (line.resultQuantityEl) { line.resultQuantityEl.remove(); line.resultQuantityEl = null; }
+            // A failed-evaluation error widget (see appendErrorResult())
+            // is the exact same kind of DOM sibling as the three above —
+            // editing a line that showed "⚠ undefined variable x" needs
+            // the same stale-widget cleanup, or the old message would
+            // keep sitting there next to a now-different expression.
+            if (line.resultErrorEl) { line.resultErrorEl.remove(); line.resultErrorEl = null; }
             // Drop .has-result (see its own CSS comment near
-            // .result-matrix/.result-formula/.result-quantity) once every
-            // result widget above is actually gone — not unconditionally
-            // on every edit — so a line with, say, a matrix result that
-            // then also picks up... (it can't actually hold two at once,
-            // but the three checks above are independent) never drops the
-            // class while one of the three might still be showing.
-            if (!line.resultMatrixEl && !line.resultFormulaEl && !line.resultQuantityEl) {
+            // .result-matrix/.result-formula/.result-quantity/.result-error)
+            // once every result widget above is actually gone — not
+            // unconditionally on every edit — so a line with, say, a
+            // matrix result that then also picks up... (it can't
+            // actually hold two at once, but the four checks above are
+            // independent) never drops the class while one of the four
+            // might still be showing.
+            if (!line.resultMatrixEl && !line.resultFormulaEl && !line.resultQuantityEl && !line.resultErrorEl) {
               line.el.classList.remove("has-result");
             }
             completionOnFieldEdited(mathField);
@@ -5856,7 +5936,7 @@
         var result = runProgram(progLine, defs.vars, defs.funcs, lastStmt, lastStmtLatex);
         if (isMatrixValue(result)) appendMatrixResult(progLine, result.rows);
         else triggerField.typedText(formatNumber(result));
-      } catch (e) { /* leave just the "=" , same convention as evaluateAndAppend */ }
+      } catch (e) { appendErrorResult(progLine, errorMessageOf(e)); }
     }
 
     // Export degradation for a program block (collectDocument()'s
