@@ -6763,7 +6763,13 @@
         // names, same tier as floor/mean/trace/etc. above — checked
         // empirically, neither collides with MathQuill's native
         // autoOperatorNames table.
-        "normpdf", "normcdf"
+        "normpdf", "normcdf",
+        // row/col (matrix indexing, shipped earlier) were never added
+        // here originally — a pre-existing gap noted in TODO.md's
+        // "known rough edges", not a new feature. Same tier as
+        // floor/mean/trace/etc. above; checked empirically, neither
+        // collides with MathQuill's native autoOperatorNames table.
+        "row", "col"
       );
       return names;
     })();

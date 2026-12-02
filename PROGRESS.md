@@ -1639,6 +1639,23 @@ below was verified by building (`bin/build`), running the backend tests
     checks directly against `formatEngineeringQuantity()` and the real
     DOM — all matched the implementing session's reported output
     exactly.
+- **`row`/`col` added to the inline-completion candidate list —
+  2026-12-02.** A pre-existing, already-documented rough edge (found
+  while verifying statistics Phase 2, unrelated to it): `row(A,i)`/
+  `col(A,j)` (matrix indexing, shipped 2026-11-26) dispatched correctly
+  once fully typed, but never appeared in the completion dropdown while
+  being typed, unlike every other literal-substring builtin, because
+  they were never added to `BUILTIN_FUNCTION_NAMES`. A genuine one-line
+  fix (`names.push("row", "col")`, same tier as `trace`/`rank`/
+  `eigenvals` etc. already in that list) — done directly by the
+  manager rather than routed to `frontend`, per `CLAUDE.md`'s own
+  guidance that a true one-liner doesn't need a subagent round-trip.
+  Verified: `bin/build`/`bin/test` clean (7/7); extracted the page's
+  script and confirmed `node --check`-clean; live (headless Chromium/
+  CDP) confirmed `BUILTIN_FUNCTION_NAMES` now contains both names and
+  `completionMatchesFor("ro")`/`("co")` return `["row","round"]`/
+  `["col","cos","cot","cosh","coth","covariance","correlation"]` — no
+  new collisions, `round`/`cos`/etc. still present alongside them.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully

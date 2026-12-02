@@ -24,9 +24,11 @@ matrix/formula/quantity `"="` results wrapping onto a second line
 instead of sitting beside the `"="`, and engineering notation (4
 significant figures) as the standard display for physical-quantity
 results specifically (not every number — that was a deliberate,
-user-chosen scope boundary; see `PROGRESS.md`). Nothing is currently
-queued beyond the always-out-of-scope notes and the small known rough
-edges.
+user-chosen scope boundary; see `PROGRESS.md`). Also shipped
+2026-12-02: `row`/`col` added to the inline-completion candidate list
+(a pre-existing rough edge, now closed). Nothing is currently queued
+beyond the always-out-of-scope notes and the one remaining known rough
+edge below.
 
 ## Open
 
@@ -123,14 +125,6 @@ edges.
     scale of product entirely).
 
 ## Known rough edges (not queued, revisit only if real use asks for them)
-
-- `row`/`col` (the matrix-indexing functions, shipped 2026-11-26) were
-  never added to `BUILTIN_FUNCTION_NAMES` (the inline-completion
-  candidate list) — they dispatch correctly once fully typed, they just
-  don't show up in the completion dropdown while being typed, unlike
-  every other literal-substring builtin. A one-line fix
-  (`names.push("row", "col")`) whenever a session is next touching that
-  list. Found while verifying statistics Phase 2, unrelated to it.
 
 - A `for`'s collection field only accepts a reference to an
   already-defined range variable (`i:=1..3` then `for x in i`) — an
