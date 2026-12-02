@@ -77,7 +77,16 @@ Inside a math field:
   `A*B^-1` and right-inverse `B^-1*A` reading, which differ since matrix
   multiplication isn't commutative; write either explicitly via `^-1`
   if you need it). A scalar added to or subtracted from a matrix is
-  likewise unsupported — there's no standard meaning for that either
+  likewise unsupported — there's no standard meaning for that either.
+  A matrix cell may itself hold a unit-bearing quantity (e.g. `5kg`) —
+  all of the above (`+`, `-`, scalar-or-matrix `*`, scalar `/`) combine
+  units per-cell the same way plain quantity arithmetic already does,
+  so `A+B` with mismatched per-cell units throws a clear error, same as
+  mismatched dimensions. `det`/`trace`/`inverse`/`rank`/`eigenvals`
+  (below) don't attempt a dims-aware version of themselves and instead
+  reject a matrix with unit-bearing cells outright — determining what
+  unit a determinant or eigenvalue of mixed-unit cells would even have
+  is a much bigger, unscoped question
 - Common named functions evaluate directly, no definition needed:
   `sin cos tan sec csc cot`, their inverses (`arcsin arccos arctan arcsec
   arccsc arccot`), the hyperbolic versions (`sinh cosh tanh sech csch
@@ -145,9 +154,10 @@ Inside a math field:
   another matrix)
 - **Enter** finishes the matrix and starts a new notebook line below it
 
-Matrix cells hold plain numbers, variables, or expressions — they don't
-support the `:`, `\`, `|`, or `=` shortcuts the way a regular math line
-does. Exported as a standard `\begin{bmatrix}...\end{bmatrix}`.
+Matrix cells hold plain numbers, variables, or expressions — including
+one that evaluates to a unit-bearing quantity (e.g. `5kg`) — but they
+don't support the `:`, `\`, `|`, or `=` shortcuts the way a regular
+math line does. Exported as a standard `\begin{bmatrix}...\end{bmatrix}`.
 
 `A:[` on a math line showing exactly `A:=` (nothing else typed yet)
 names the matrix that follows, the same way `A:3` becomes `A := 3` —
@@ -157,7 +167,10 @@ a **named matrix** is a real value later lines can use:
   (transpose), and `A^-1` (inverse, Gauss-Jordan elimination) — the
   last two are typed as an ordinary exponent, Mathcad's own
   convention, not a function call. All four require a square matrix
-  except transpose
+  except transpose. `det`/`trace`/`A^-1` (and `rank`/`eigenvals`
+  below) reject a matrix with any unit-bearing cell with a clear
+  error — `A^T` is the one exception, since transposing just
+  reorders cells without computing on them
 - `solve(expr, x)` solves a single equation for `x` (Newton's method);
   `solve(A, b)` solves the linear system `Ax = b` for a named matrix
   `A` and column vector `b` — which call you get depends on whether
