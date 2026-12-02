@@ -145,3 +145,31 @@ not generic advice. Nothing here yet; this agent is new as of
   every other math line keeps mathquill.css's default sizing untouched.
   See the debugger's own `mq-root-block-width-trap` memory file for
   the full writeup.
+
+- 2026-12-02: "Ctrl+Shift+1/2/3 heading shortcut doesn't work" in the
+  real native app turned out to be a false bug report — the shipped
+  code (notebook.html's `e.code === "Digit1"/"Digit2"/"Digit3"` block)
+  is correct and works identically inside the real compiled
+  WebEngineView to the already-passing headless-Chromium test,
+  confirmed by injecting a well-formed `Input.dispatchKeyEvent` (code
+  set explicitly) via CDP directly against the running `build/livesheet`
+  process (launch with `QTWEBENGINE_REMOTE_DEBUGGING=<port>` — works
+  even outside headless Chromium). Root cause of the FALSE report:
+  `wtype` cannot deliver a meaningful `e.code` for ANY key — it
+  allocates a fresh incrementing XKB keycode slot per new keysym typed
+  (keycode 9, 10, 11, ... regardless of which character), and Chromium
+  derives `code` from that raw keycode via a fixed evdev-position
+  table, so `code` comes back as "whichever slot happened to be next,"
+  totally unrelated to the actual key — reproduced directly: typing 5
+  different characters in one `wtype` call produced
+  `code:"Escape","Digit1","Digit2","Digit3","Digit4"` in sequence.
+  `e.key` is unaffected (always correct through wtype) — this is why
+  every PRIOR shortcut in this codebase (all `e.key`-based) tested fine
+  via wtype, and this new one (the first ever `e.code`-based shortcut
+  here) was the first to hit this gap. Lesson: before concluding a
+  native-app bug from a failed wtype test, check whether the feature
+  branches on `e.code` — if so, wtype's result is meaningless and CDP
+  `Input.dispatchKeyEvent` against the real running app (not just
+  headless Chromium) is the only valid way to test it. Full gotcha now
+  recorded in `livesheet-live-verify`'s SKILL.md so every future session
+  picks it up automatically.

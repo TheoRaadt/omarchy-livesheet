@@ -156,6 +156,35 @@ stderr for `"CONSOLE"` to see what actually happened in-page.
   because the listener reads `e.key`; it's a different mechanism than
   the Enter case above (whose listener reads `e.which`/`e.keyCode`) —
   don't assume one trick covers both.
+- **`wtype` cannot deliver a meaningful `KeyboardEvent.code` for ANY
+  key, ever — this isn't occasional flakiness, it's how wtype's
+  virtual-keyboard allocation structurally works.** wtype builds a
+  fresh, empty XKB keymap per process and assigns each NEW keysym it
+  needs the next free keycode slot starting at 9 (confirmed by typing
+  five different characters in one `wtype` call and reading back
+  `e.code` for each via a CDP probe: `'1'`\=\>`code:"Escape"`,
+  `'a'`\=\>`code:"Digit1"`, `'!'`\=\>`code:"Digit2"`, `'q'`\=\>
+  `code:"Digit3"`, `'Z'`\=\>`code:"Digit4"` — a plain incrementing
+  counter, with ZERO relationship to the actual key requested, because
+  Chromium derives `code` from the raw numeric keycode via a fixed
+  evdev-position table, and wtype's assigned keycode is just "whichever
+  slot was next," not the keysym's real position on any layout).
+  `e.key` is unaffected and always comes back correct through wtype —
+  only `e.code` is structurally unusable. **If the feature under test
+  branches on `e.code` (a physical-position match, used deliberately
+  for layout-independence — see the Ctrl+Shift+1/2/3 heading shortcut),
+  wtype cannot test it at all, full stop; a failure through wtype here
+  is not evidence of an app bug.** Use CDP's `Input.dispatchKeyEvent`
+  against the real running app instead (works even outside headless
+  Chromium: launch the compiled app with
+  `QTWEBENGINE_REMOTE_DEBUGGING=<port> build/livesheet`, then connect
+  to `http://localhost:<port>/json/list`'s page target exactly like the
+  headless-Chromium recipe above) with an explicit `code` field — this
+  still exercises the real WebEngineView/Chromium embedding and real
+  page JS, it just supplies the one field wtype cannot. Combine with a
+  `document`-capture-phase probe listener (confirms nothing native
+  swallows the event first) to fully answer "does something intercept
+  this key" without wtype's `code` limitation ever entering the picture.
 - **Any throwaway test page that loads `mathquill.min.js` must load
   `jquery.min.js` first**, exactly as `src/notebook.html`'s own
   `<head>` does. This bundled MathQuill build depends on jQuery and
