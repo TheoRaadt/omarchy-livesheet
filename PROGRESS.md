@@ -2567,3 +2567,78 @@ below was verified by building (`bin/build`), running the backend tests
     limits/series, general polynomial root-finding, matching Maple's/
     Mathematica's full symbolic-simplification depth), which were never
     phased work to begin with.
+
+- **2026-12-02 — Fixed 4 regressions ultrareview caught in that same
+  day's visible-error-feedback feature (commit bbd9978).** An
+  `/ultrareview` of that commit flagged 3 real bugs plus 1 nit, all
+  delegated to the `debugger` subagent to fix and independently
+  re-verified by the manager afterward (not just trusting the report):
+  - **Range-variable `"="` wrongly showed a parse error.** A valid
+    range definition's `"="` press (`i:=1\ldots10=`) always threw
+    inside plain `evaluateLatex()` (it has no `\ldots` case) — by
+    design, previously swallowed silently so the line just kept its
+    bare `"="`. Once `appendErrorResult()` was wired into that same
+    catch, that *expected* throw started showing as a bogus
+    `"⚠ unexpected token..."` on perfectly valid input. Fixed by
+    checking `parseRangeDefinition(exprLatex, ...)` for a non-null
+    (proven-valid) range BEFORE the `evaluateLatex()` call, in both
+    `evaluateAndAppend()` and `evaluateAndAppendInline()`, and
+    returning early with no widget in that case — mirroring the check
+    `collectDefinitionFromLatex()` already does. A genuinely malformed
+    range (undefined bound, bad step, quantity bounds, too long) still
+    throws through `parseRangeDefinition()` itself and correctly shows
+    a real error now, which it never did before — a legitimate
+    improvement, not suppressed.
+  - **Program-block result widgets never cleared on edit.** This
+    closes the `TODO.md` "Known rough edges" note about
+    `createProgramField()`'s `edit` handler never clearing a stale
+    `resultMatrixEl` — fixed for real this time, and for ALL FOUR
+    result-widget types (matrix/formula/quantity/error), not just the
+    error case the regression report named, using the identical clear-
+    all-four pattern `convertToMath()`'s own `edit` handler already
+    uses for an ordinary math line. The `TODO.md` note is now removed
+    entirely rather than reworded, since nothing about it remains open.
+  - **Bare program block with a quantity result wrongly showed
+    "⚠ not finite".** `evaluateProgramAndAppend()` only special-cased
+    `isMatrixValue(result)` before falling through to
+    `formatNumber(result)`, which throws on a non-number — so a
+    program block whose last statement is a unit-bearing quantity
+    (`5 kg`, or `m*g` for a quantity variable `m`) hit that throw and,
+    once errors became visible, showed a wrong diagnosis on genuinely
+    valid output. Fixed by adding the missing `isQuantityValue(result)
+    -> appendQuantityResult(progLine, result)` branch, mirroring
+    `evaluateAndAppend()`'s own dispatch exactly.
+  - **Stale comments** describing the old silent-failure behavior
+    (`evaluateAndAppend()`'s header, and the `stripStaleEvaluatedSuffix()`
+    comment near the range-definition logic) updated to describe the
+    current, correct mechanism.
+  - The debugger subagent also checked every other previously-silent
+    `appendErrorResult`/`appendErrorResultInline` call site (the
+    derivative/integral triggers) for the same class of regression and
+    found none — those two have no analogous "legitimate but
+    undisplayable" case the way ranges do, since the trigger match
+    itself already gates them to syntax that's supposed to produce a
+    symbolic result.
+  - One related, pre-existing, NOT-newly-broken gap surfaced during
+    investigation and deliberately left alone: a program block's own
+    `for`-loop collection field or an inline `\ldots` range literal
+    inside a program statement was never wired to
+    `parseRangeDefinition()` either (`runStatement()`'s "for"/"assign"
+    cases call plain `evaluateLatex()` unconditionally) — this is the
+    same `TODO.md` "Known rough edges" limitation about a `for`'s
+    collection field only accepting an already-defined range variable,
+    not a new bug; it just failed silently before this session's
+    feature and visibly (correctly) now.
+  - Independently re-verified by the manager (fresh headless Chromium
+    + a from-scratch CDP script, not reusing the subagent's own test):
+    `i:=1\ldots10=` → no error widget (was the bogus parse error
+    before the fix); a malformed range with an undefined bound
+    (`j:=1\ldots z=`) → real `"⚠ undefined variable z"`; plain scalar
+    def-and-show (`x:=5=`) unaffected (`x:=5=5`); a program block with
+    an undefined-variable statement → `"="` → `"⚠ undefined variable
+    u"` widget appears → editing the field clears it immediately
+    (before even re-evaluating); a fabricated stale matrix-result
+    widget on a program block also cleared on edit; a bare program
+    block whose statement is `5kg` → `"="` → clean `5.000kg` quantity
+    widget, zero error; a plain-scalar program (`3+4=`) still gives
+    `3+4=7`. `bin/build`/`bin/test` both still clean (7/7).

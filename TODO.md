@@ -37,7 +37,17 @@ plus matrix÷scalar, and visible error feedback for any failed `"="`
 evaluation (previously silent everywhere, app-wide — see
 `PROGRESS.md`). Scalar÷matrix, matrix÷matrix, and scalar±matrix
 remain deliberately unsupported (no single standard mathematical
-meaning). Nothing is currently queued beyond the always-out-of-scope
+meaning). Also fixed 2026-12-02, same day: an ultrareview of the
+visible-error-feedback change caught 4 regressions it introduced —
+a valid range-variable definition's `"="` wrongly showed a parse
+error, a program block's error/matrix-result widget was never
+cleared on edit (closing the `createProgramField()` rough edge below
+for good, not just the error case), a quantity-valued bare program
+result wrongly showed "not finite", and two stale comments — all
+fixed and independently re-verified, see `PROGRESS.md`. Two new
+user-reported gaps queued below: `End`/`Home` not reaching the real
+end/start of a line, and `PageUp`/`PageDown` doing nothing useful.
+Nothing else is currently queued beyond the always-out-of-scope
 notes and the known rough edges below.
 
 ## Open
@@ -134,6 +144,27 @@ notes and the known rough edges below.
     core of those specific products — not a gap to close, a different
     scale of product entirely).
 
+- **`End` doesn't move the cursor to the end of the line.** User-reported
+  2026-12-02. `notebook.html` has no `End`/`Home` key handling anywhere
+  (checked: no `e.key === "End"` or `"Home"` case exists at all) — both
+  keys fall through to whatever MathQuill/the browser does by default,
+  and that default isn't landing at the actual end of the line's full
+  content. Needs diagnosis first (what MathQuill's own `End` handling
+  actually does inside a math field, and whether the gap is within one
+  MathQuill field vs. across a text-field line's multiple segments) —
+  route to the `debugger` subagent, don't pre-design the fix.
+
+- **`PageUp`/`PageDown` don't do anything useful.** User-reported
+  2026-12-02. Same shape of gap as the `End`/`Home` item above: checked,
+  there's no `e.key === "PageUp"`/`"PageDown"` case anywhere in
+  `notebook.html` at all, so both keys fall through to default
+  behavior rather than any deliberate navigation (e.g. jumping by a
+  screenful of lines, or to the first/last line). Needs design first —
+  what should PageUp/PageDown actually do in a one-column notebook of
+  lines, not just "make the default less wrong" — then route to
+  `frontend` (this is a new keyboard-navigation feature, not a bug fix,
+  since nothing resembling the expected behavior exists to be broken).
+
 ## Known rough edges (not queued, revisit only if real use asks for them)
 
 - A `for`'s collection field only accepts a reference to an
@@ -146,13 +177,4 @@ notes and the known rough edges below.
 - A structure that's been typed into at all still can't be one-shot
   deleted via Backspace — intentional safety scope (see `PROGRESS.md`),
   not a gap.
-- `createProgramField()`'s own `edit` handler has never cleared a
-  stale `resultMatrixEl` (unlike `convertToMath()`'s own handler,
-  which clears all four result-widget types on edit) — a program
-  block that shows a matrix or error result and then gets edited
-  leaves the stale widget sitting there forever. Pre-existing, found
-  while adding visible error feedback (2026-12-02), not caused by it —
-  flagged rather than fixed as a drive-by, since fixing it for errors
-  alone would leave the identical matrix-result version of the same
-  gap unaddressed.
 

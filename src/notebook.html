@@ -3422,8 +3422,9 @@
     //     unambiguous — insertChar()'s "=" handling types only a bare
     //     "=" and nothing else for a matrix/quantity/range result (the
     //     actual value renders as a separate DOM widget, or — for a
-    //     range — evaluateAndAppend()'s plain evaluateLatex() call
-    //     always throws on "\ldots" syntax, leaving just the "=" with
+    //     range — evaluateAndAppend()'s own parseRangeDefinition() check
+    //     (see its comment there) recognizes "\ldots" syntax as having
+    //     no displayable result at all, leaving just the "=" with
     //     nothing after it). No legitimate syntax has an empty RHS
     //     after a comparison's "=", so always strip.
     //   - a NON-empty suffix only strips when `prefix`'s value is a
@@ -4668,8 +4669,12 @@
 
     // Evaluates everything on the line BEFORE the "=" the user just typed
     // (exprLatex, captured before insertion) and types the result after it.
-    // Leaves just the "=" if the expression can't be evaluated yet (e.g. it
-    // references a variable that hasn't been defined above).
+    // A genuinely failed evaluation (e.g. a reference to a variable that
+    // hasn't been defined above) shows a visible "⚠ <message>" widget
+    // instead of leaving just the "=" (see appendErrorResult()) — the one
+    // exception is a valid range-variable definition, which has no result
+    // widget type at all and still just leaves the "=" (see the
+    // parseRangeDefinition() check below).
     //
     // The derivative and integral triggers are both checked FIRST,
     // before any of evaluateLatex()'s own numeric path runs at all — a
@@ -4709,6 +4714,18 @@
         // ordinary, far more common first-press case (nothing to
         // strip yet).
         exprLatex = stripStaleEvaluatedSuffix(exprLatex, defs.vars, defs.funcs);
+        // A valid range-variable definition ("i:=1\ldots10" then "=") has
+        // no result widget type at all — parseRangeDefinition() (same
+        // check collectDefinitionFromLatex() already does, see its own
+        // comment) returning non-null means exprLatex is a legitimate
+        // range, just one evaluateLatex() itself has no case for; there's
+        // nothing to display, so leave just the "=" the caller already
+        // typed, same as this always did before appendErrorResult() was
+        // wired in here. A malformed range (bad step, quantity bounds,
+        // too long) still throws out of parseRangeDefinition() itself and
+        // falls into the catch below, same as any other real error — only
+        // a PROVEN-valid range is special-cased, nothing is guessed at.
+        if (parseRangeDefinition(exprLatex, defs.vars, defs.funcs) !== null) return;
         var result = evaluateLatex(exprLatex, defs.vars, defs.funcs);
         if (isMatrixValue(result)) appendMatrixResult(line, result.rows);
         else if (isQuantityValue(result)) appendQuantityResult(line, result);
@@ -4753,6 +4770,9 @@
         // Same repeated-"=" staleness fix as evaluateAndAppend() above
         // — see its own comment and stripStaleEvaluatedSuffix()'s.
         exprLatex = stripStaleEvaluatedSuffix(exprLatex, defs.vars, defs.funcs);
+        // Same range-definition special case as evaluateAndAppend() above
+        // — see its own comment.
+        if (parseRangeDefinition(exprLatex, defs.vars, defs.funcs) !== null) return;
         var result = evaluateLatex(exprLatex, defs.vars, defs.funcs);
         if (isMatrixValue(result)) appendMatrixResultInline(seg, result.rows);
         else if (isQuantityValue(result)) appendQuantityResultInline(seg, result);
@@ -5526,7 +5546,31 @@
           enter: function () { onProgramEnter(progLine, stmt, role); },
           deleteOutOf: function (dir) { onProgramDeleteOutOf(progLine, stmt, role, dir); },
           moveOutOf: function (dir) { onProgramMoveOutOf(progLine, stmt, role, dir); },
-          edit: function () { completionOnFieldEdited(field); }
+          // A bare program block's own "=" result (see
+          // evaluateProgramAndAppend()) is tracked on progLine, the
+          // whole block, not on any one statement's field — but editing
+          // ANY field in the block can change the final value (an
+          // earlier statement's own result, or a variable the last
+          // statement depends on), so this clears all four possible
+          // stale result-widget types the same way convertToMath()'s
+          // own "edit" handler does for an ordinary math line's single
+          // field — see its comment for why each is handled. Previously
+          // only completionOnFieldEdited() ran here; a program block
+          // that showed a matrix result (pre-existing gap, see TODO.md's
+          // former "Known rough edges" note) or — new as of the visible-
+          // error-feedback feature (2026-12-02) — an error widget, then
+          // got edited and re-evaluated, left the stale widget sitting
+          // there stacked next to the new one.
+          edit: function () {
+            if (progLine.resultMatrixEl) { progLine.resultMatrixEl.remove(); progLine.resultMatrixEl = null; }
+            if (progLine.resultFormulaEl) { progLine.resultFormulaEl.remove(); progLine.resultFormulaEl = null; }
+            if (progLine.resultQuantityEl) { progLine.resultQuantityEl.remove(); progLine.resultQuantityEl = null; }
+            if (progLine.resultErrorEl) { progLine.resultErrorEl.remove(); progLine.resultErrorEl = null; }
+            if (!progLine.resultMatrixEl && !progLine.resultFormulaEl && !progLine.resultQuantityEl && !progLine.resultErrorEl) {
+              progLine.el.classList.remove("has-result");
+            }
+            completionOnFieldEdited(field);
+          }
         }
       });
       containerEl._progField = { progLine: progLine, stmt: stmt, role: role, field: field };
@@ -5935,6 +5979,16 @@
         var defs = collectDefinitions(progLine);
         var result = runProgram(progLine, defs.vars, defs.funcs, lastStmt, lastStmtLatex);
         if (isMatrixValue(result)) appendMatrixResult(progLine, result.rows);
+        // A unit-bearing quantity (e.g. a bare program whose last
+        // statement is "5 kg", or "m*g" for a quantity variable m) isn't
+        // a plain number either — same gap as the matrix case just
+        // above, missed when appendErrorResult() was wired into the
+        // catch below (2026-12-02): formatNumber() throws "not finite"
+        // on a quantity object, which used to be silently swallowed by
+        // this same catch and now surfaced a bogus error on genuinely
+        // valid output. Mirrors evaluateAndAppend()'s own
+        // isQuantityValue() branch for the ordinary math-line path.
+        else if (isQuantityValue(result)) appendQuantityResult(progLine, result);
         else triggerField.typedText(formatNumber(result));
       } catch (e) { appendErrorResult(progLine, errorMessageOf(e)); }
     }
