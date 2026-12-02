@@ -52,6 +52,31 @@ notes and the known rough edges below.
 
 ## Open
 
+- **An unnamed/inline matrix literal (e.g. `[k,-k;-k,k]*2=`, typed
+  directly in an expression without naming it first) can't be used as
+  a value at all.** User-reported 2026-12-02, resolved via a
+  clarifying question: the user typed `[` directly (not preceded by
+  `name:=`), so no real matrix grid was ever created — `"["` only
+  converts a math line into the real matrix-entry widget when the
+  field shows EXACTLY an identifier followed by `:=` so far (see the
+  global keydown listener's own `e.key === "["` check); anywhere else,
+  `[` just falls through to MathQuill's default literal-bracket
+  typing. The user's actual underlying goal — a matrix built from
+  variable cell values (`k`, `-k`, ...), then multiplied by a scalar —
+  **already works today** when the matrix is named first (confirmed
+  live: `A:=[k,-k;-k,k]` then `A*2=` correctly gives
+  `[[10,-10],[-10,10]]` for `k=5`, no error). What's still a real,
+  unimplemented gap: using a matrix literal directly inline, without
+  binding it to a name first. This needs design before it's handed to
+  `frontend`, not just a quick fix — the current matrix system is
+  entirely a dedicated MathQuill grid widget tracked per-line
+  (`line.rows`), not a LaTeX matrix environment `evaluateLatex()`
+  parses from text; making `[...]` work mid-expression means either
+  teaching `evaluateLatex()` a textual `\begin{bmatrix}...\end{bmatrix}`
+  (or bracket/semicolon) grammar from scratch, or some other mechanism
+  entirely — a real architectural decision, not an obvious extension
+  of the existing named-matrix grid.
+
 - **General SI-prefix system for physical units — shipped 2026-11-30
   (see `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now
   compose with almost any existing unit (`kN`, `kPa`, `MHz`, `ns`,
