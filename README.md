@@ -14,6 +14,10 @@ type into it:
 - `### ` → a **Subparagraph** heading (bold italic)
 - Anything else → a **live math field**
 
+If your keyboard layout doesn't produce `#` on `Shift+3`, `Ctrl+Shift+1`/
+`Ctrl+Shift+2`/`Ctrl+Shift+3` do the same three conversions on an empty
+line, regardless of layout (see the Shortcuts table below).
+
 Inside a math field:
 
 - Numbers, letters, and operators render as proper math as you type
@@ -378,6 +382,9 @@ untouched.
 | `Ctrl+L` | Toggle a dark sheet look (vs. the default white-paper/black-ink) — session-only, not remembered between launches |
 | `F1`     | Open/close the keyboard reference |
 | `Esc`    | Close the keyboard reference (if open) |
+| `Ctrl+Shift+1` | On an empty line: convert to a Title heading (layout-independent alternative to `# `) |
+| `Ctrl+Shift+2` | On an empty line: convert to a Paragraph heading (layout-independent alternative to `## `) |
+| `Ctrl+Shift+3` | On an empty line: convert to a Subparagraph heading (layout-independent alternative to `### `) |
 | `Ctrl+Shift+I` | Insert an indefinite-integral template |
 | `Ctrl+Shift+R` | Inside a program block: insert a `for` loop |
 | `Ctrl+Shift+W` | Inside a program block: insert a `while` loop |

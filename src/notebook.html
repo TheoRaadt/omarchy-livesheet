@@ -538,9 +538,9 @@
 
       <h3>Line types (first keystroke on an empty line)</h3>
       <table>
-        <tr><td><code>#&nbsp;</code></td><td>Title heading</td></tr>
-        <tr><td><code>##&nbsp;</code></td><td>Paragraph heading</td></tr>
-        <tr><td><code>###&nbsp;</code></td><td>Subparagraph heading</td></tr>
+        <tr><td><code>#&nbsp;</code> / <code>Ctrl+Shift+1</code></td><td>Title heading</td></tr>
+        <tr><td><code>##&nbsp;</code> / <code>Ctrl+Shift+2</code></td><td>Paragraph heading</td></tr>
+        <tr><td><code>###&nbsp;</code> / <code>Ctrl+Shift+3</code></td><td>Subparagraph heading (the <code>Ctrl+Shift+1/2/3</code> forms work regardless of keyboard layout, for a layout where Shift+3 doesn't produce <code>#</code>)</td></tr>
         <tr><td><em>anything else</em></td><td>Live math field</td></tr>
         <tr><td><code>[</code></td><td>Matrix</td></tr>
         <tr><td><code>@</code></td><td>X-Y graph (auto-detects a 3D surface)</td></tr>
@@ -7070,6 +7070,41 @@
           convertToMath(intPendingLine, "");
           intPendingLine.mathField.cmd("\\int");
           intPendingLine.mathField.typedText("(");
+        }
+        return;
+      }
+
+      // --- Heading shortcuts: Ctrl+Shift+1/2/3 -------------------------
+      // Layout-independent alternative to typing "# "/"## "/"### " (see
+      // convertToHeading()/wirePendingInput() above) for Title/
+      // Paragraph/Subparagraph. A user whose keyboard layout doesn't
+      // produce "#" on Shift+3 (e.g. it produces a Greek Pi instead) has
+      // no reliable way to reach the typed trigger at all — this gives a
+      // layout-independent equivalent. Matched on e.code's physical
+      // Digit1/Digit2/Digit3, NOT e.key: e.key for a *shifted* digit
+      // varies by layout the exact same way "#" itself does (a layout
+      // that maps Shift+3 to Pi also wouldn't reliably produce "3" or
+      // "#" in e.key either), while e.code names the physical key
+      // position regardless of what character layout maps onto it.
+      // Mirrors convertToHeading()'s own existing precondition exactly:
+      // only a still-untouched "pending" line (fresh, nothing typed into
+      // it yet) converts — mid-typed pending text (even a bare "#" still
+      // waiting to become "# ") or an already-converted line of any
+      // other type leaves this a no-op, not an expansion of scope beyond
+      // what the "# " trigger itself already does. Unconditional
+      // preventDefault()/stopImmediatePropagation() the instant the
+      // combo matches (same reasoning as the program-block R/W/N/B/T/E
+      // and Ctrl+Shift+M blocks below/above) — Ctrl+Shift+1/2/3 has no
+      // Chromium default this app would ever want to fall back to, so
+      // there's no upside to leaving it unguarded on the chance focus
+      // isn't on a fresh pending line.
+      if (mod && e.shiftKey && !e.altKey && (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3")) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        var headingPendingEl = e.target.closest ? e.target.closest(".pending") : null;
+        var headingPendingLine = headingPendingEl && headingPendingEl._line;
+        if (headingPendingLine && headingPendingLine.type === "pending" && headingPendingLine.el.textContent === "") {
+          var headingLevel = e.code === "Digit1" ? 1 : e.code === "Digit2" ? 2 : 3;
+          convertToHeading(headingPendingLine, headingLevel);
         }
         return;
       }

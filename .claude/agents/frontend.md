@@ -958,3 +958,28 @@ the ones below already were.
   the 999.96 case was a required user-approved example, and the
   symmetric sub-1 case from `log10()` floating-point noise
   (`0.00099996`) was found while testing, not assumed safe.
+- **2026-12-02** — Added Ctrl+Shift+1/2/3 as a layout-independent
+  alternative to the typed "# "/"## "/"### " heading trigger (a user's
+  keyboard layout produced Π on Shift+3, not "#", so the typed trigger
+  was completely unreachable for them). Matched on `e.code`
+  (`"Digit1"`/`"Digit2"`/`"Digit3"`), NOT `e.key` — `e.key` for a
+  *shifted* digit is exactly as layout-dependent as the "#" character
+  itself (a layout mapping Shift+3 to Π wouldn't reliably give "3" or
+  "#" via `e.key` either), while `e.code` names the physical key
+  position regardless of what character a layout maps onto it. This is
+  the first binding in this file to key off `e.code` at all — every
+  prior Ctrl/Ctrl+Shift shortcut (Greek letters, the integral trigger,
+  program-block structural inserts) keys off `e.key`, which is fine for
+  a *letter* (Ctrl+<letter> reports the same letter regardless of
+  shift-layer symbol mapping) but wrong for a *digit* row, where Shift
+  changes the character on most layouts. Worth remembering for any
+  *future* shortcut keyed to a digit or punctuation position: check
+  whether layout-independence actually matters for that key before
+  copying the existing `e.key`-based pattern reflexively. No new
+  fresh-pending-line timing-gap fix was needed here (unlike Greek
+  letters/the integral trigger) — this shortcut only ever needs
+  `e.target.closest(".pending")._line`, never `resolveMathField()`,
+  since it acts on the pending line itself (via `convertToHeading()`),
+  not a MathQuill field — and `createPendingLine()`/`revertToPending()`
+  already stamp `el._line` unconditionally, so that lookup works on the
+  very first keystroke with zero additional plumbing.

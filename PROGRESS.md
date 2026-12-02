@@ -1656,6 +1656,51 @@ below was verified by building (`bin/build`), running the backend tests
   `completionMatchesFor("ro")`/`("co")` return `["row","round"]`/
   `["col","cos","cot","cosh","coth","covariance","correlation"]` — no
   new collisions, `round`/`cos`/etc. still present alongside them.
+- **`Ctrl+Shift+1`/`2`/`3` as a layout-independent alternative to the
+  typed `"# "`/`"## "`/`"### "` heading trigger — 2026-12-02.** A user
+  reported "Shift+3 doesn't give a title" — their keyboard layout
+  produces `Π` (Greek capital Pi) on Shift+3, not `#`, so the typed
+  trigger was simply unreachable on their hardware. Confirmed this
+  wasn't a code bug first (dispatched a real CDP key event that
+  actually delivers the character `#`, and `convertToHeading()` fired
+  correctly), narrowing it to a keyboard-layout gap rather than a
+  regression, before deciding what to build.
+  - **Keyed off `e.code` (`"Digit1"`/`"Digit2"`/`"Digit3"`), not
+    `e.key`** — the actual fix for the reported problem, not just a
+    different trigger spelling: `e.key` for a *shifted digit* is
+    exactly as layout-dependent as `#` itself (a layout mapping
+    Shift+3 to `Π` wouldn't reliably give `"3"` or `"#"` via `e.key`
+    either), while `e.code` names the physical key position regardless
+    of what character a layout maps onto it. This is the first
+    binding in the codebase keyed off `e.code` rather than `e.key` —
+    every prior Ctrl/Ctrl+Shift shortcut (Greek letters, the integral
+    trigger, program-block inserts) uses `e.key`, which is fine for a
+    *letter* (Ctrl+<letter> reports the same letter regardless of
+    shift-layer symbol mapping) but wrong for the digit row, where
+    Shift changes the character on most non-US layouts.
+  - **Scope mirrors the existing `"# "` trigger exactly, not expanded**:
+    only fires on a line that's still genuinely untouched
+    (`line.type === "pending"` AND `line.el.textContent === ""`) —
+    a mid-typed pending line (even a bare buffered `"#"` still waiting
+    for its second character) or any already-converted line (math,
+    matrix, heading, program) is a no-op, same precondition
+    `convertToHeading()` itself already enforces for the typed path.
+  - Verified `bin/build`/`bin/test` clean (7/7), then live via two
+    independent CDP sessions (the implementing session's own, and the
+    manager's separate one dispatching real `Input.dispatchKeyEvent`
+    calls with `code` set rather than reusing `insertChar`): Ctrl+Shift+
+    1/2/3 each convert a fresh pending line to the right heading level;
+    no-op confirmed on a pending line with other text already in it,
+    on an already-converted math line, and on an already-converted
+    heading line (re-pressing doesn't downgrade/change it); the
+    existing typed `"# "` trigger and the unrelated Ctrl+Shift+R
+    program-block insert and plain Ctrl+P (Greek π) regression-checked
+    unaffected. Help overlay and `README.md` (both the heading section
+    and the Shortcuts table) updated to document the new shortcut and
+    why it exists. **Independently re-verified by the manager**: read
+    the full diff directly, reran `bin/build`/`bin/test` (clean, 7/7),
+    then a fresh, separate headless-Chromium/CDP session reproducing
+    every case above plus the Greek-π regression — all matched.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully
