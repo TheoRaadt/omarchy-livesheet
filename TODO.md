@@ -26,12 +26,15 @@ significant figures) as the standard display for physical-quantity
 results specifically (not every number — that was a deliberate,
 user-chosen scope boundary; see `PROGRESS.md`). Also shipped
 2026-12-02: `row`/`col` added to the inline-completion candidate list
-(a pre-existing rough edge, now closed), and `Ctrl+Shift+1`/`2`/`3` as
+(a pre-existing rough edge, now closed), `Ctrl+Shift+1`/`2`/`3` as
 a layout-independent alternative to the typed `"# "`/`"## "`/`"### "`
 heading trigger (a user's keyboard layout doesn't produce `#` on
-Shift+3 at all — see `PROGRESS.md`). Nothing is currently queued
-beyond the always-out-of-scope notes and the one remaining known rough
-edge below.
+Shift+3 at all), and real matrix×matrix multiplication via `*`
+(scalar×matrix shipped 2026-11-25, but matrix×matrix was never
+implemented and this was never tracked as a follow-on until a user
+hit it live — see `PROGRESS.md`). Nothing is currently queued beyond
+the always-out-of-scope notes and the one remaining known rough edge
+below.
 
 ## Open
 

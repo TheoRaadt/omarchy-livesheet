@@ -60,8 +60,12 @@ Inside a math field:
   otherwise: defining your own `e:5` on an earlier line shadows the
   constant for every line after it, the same as any other definition
 - A scalar times a named matrix (`2*A` or `A*2`, either order — see
-  matrices below) multiplies every cell elementwise; `+`/`-`/matrix
-  times matrix/division between two matrices is still unsupported
+  matrices below) multiplies every cell elementwise. Two named matrices
+  multiplied together (`A*B`) is real linear-algebra matrix
+  multiplication (row times column) — for an m×n matrix times a p×q
+  matrix, `n` must equal `p`, and the result is m×q; a dimension
+  mismatch gives a clear error naming both counts. `+`/`-`/division
+  between two matrices is still unsupported
 - Common named functions evaluate directly, no definition needed:
   `sin cos tan sec csc cot`, their inverses (`arcsin arccos arctan arcsec
   arccsc arccot`), the hyperbolic versions (`sinh cosh tanh sech csch

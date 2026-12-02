@@ -579,6 +579,7 @@
         <tr><td><code>Backspace</code></td><td>Removes an empty trailing cell; empties a 1×1 matrix back to a plain line</td></tr>
         <tr><td><code>Enter</code></td><td>Finish the matrix, start a new line below it</td></tr>
         <tr><td><code>A:[</code></td><td>Names the matrix (only right after <code>A:=</code> with nothing else typed) — makes it a real value</td></tr>
+        <tr><td><code>2*A</code> / <code>A*2</code> / <code>A*B</code></td><td>Scalar multiplication (elementwise), or real matrix multiplication between two matrices (columns of the left must match rows of the right); <code>+</code>/<code>-</code>/division between two matrices is unsupported</td></tr>
         <tr><td><code>det(A)</code>, <code>trace(A)</code>, <code>A^T</code>, <code>A^-1</code></td><td>Determinant, trace, transpose, inverse (square matrices, except transpose)</td></tr>
         <tr><td><code>solve(expr,x)</code> / <code>solve(A,b)</code></td><td>Solve one equation for <code>x</code>, or the linear system <code>Ax=b</code></td></tr>
         <tr><td><code>mean(A) median(A) mode(A) variance(A) stdev(A) sum(A)</code></td><td>Statistics over the flattened matrix (population variance/stdev, divide-by-n; mode ties go to the smallest value; <code>sum</code> of an empty collection is <code>0</code>, unlike the others)</td></tr>
@@ -858,14 +859,16 @@
       // thrown error — technically harmless since formatNumber()'s
       // isFinite() check would still catch it, but a worse message).
       //
-      // The one deliberate exception: a plain number times a matrix
-      // (either order — "2*A" or "A*2", including implicit-
-      // multiplication juxtaposition like "2A") is scalar multiplication,
-      // which is basic/expected enough to support even though general
-      // matrix arithmetic (+, -, matrix*matrix, any /) still isn't.
-      // opName is only ever passed as "*" by parseTerm()'s multiplication
-      // branches below, so every other operator falls straight through
-      // to the throw exactly as before.
+      // The deliberate exceptions, both gated on opName === "*": a plain
+      // number times a matrix (either order — "2*A" or "A*2", including
+      // implicit-multiplication juxtaposition like "2A") is scalar
+      // multiplication; a matrix times a matrix is real linear-algebra
+      // matrix multiplication (row times column — see below). Both are
+      // basic/expected enough to support even though general matrix
+      // arithmetic (+, -, any /) still isn't. opName is only ever passed
+      // as "*" by parseTerm()'s multiplication branches below, so every
+      // other operator falls straight through to the throw exactly as
+      // before.
       if (isMatrixValue(a) || isMatrixValue(b)) {
         // A quantity (see makeQuantity()/isQuantityValue() above) mixed
         // into a matrix operation is explicitly rejected, not attempted
@@ -882,6 +885,34 @@
             return makeMatrix(matrix.rows.map(function (row) {
               return row.map(function (cell) { return cell * scalar; });
             }));
+          }
+          // Both operands are matrices: real linear-algebra matrix
+          // multiplication (row dot column), not elementwise — the
+          // standard definition this app's other matrix operations
+          // (transpose, inverse, det, trace) are already built to match.
+          // For A (m x n) times B (p x q), this requires n === p; the
+          // result is m x q with result[i][j] = sum_k A[i][k]*B[k][j].
+          // Still deliberately scoped to "*" only (matrix+matrix,
+          // matrix-matrix, and any matrix division stay unsupported) —
+          // mirrors how scalar*matrix above was scoped narrowly too.
+          if (isMatrixValue(a) && isMatrixValue(b)) {
+            var n = a.rows.length ? a.rows[0].length : 0;
+            var p = b.rows.length;
+            if (n !== p) {
+              throw new Error("matrix multiplication requires the left matrix's column count (" + n + ") to equal the right matrix's row count (" + p + ")");
+            }
+            var q = b.rows.length ? b.rows[0].length : 0;
+            var result = [];
+            for (var i = 0; i < a.rows.length; i++) {
+              var row = [];
+              for (var j = 0; j < q; j++) {
+                var sum = 0;
+                for (var k = 0; k < n; k++) sum += a.rows[i][k] * b.rows[k][j];
+                row.push(sum);
+              }
+              result.push(row);
+            }
+            return makeMatrix(result);
           }
         }
         throw new Error("matrix arithmetic (other than ^T, ^-1, det, trace) is not supported");

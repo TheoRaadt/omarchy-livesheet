@@ -1701,6 +1701,50 @@ below was verified by building (`bin/build`), running the backend tests
     the full diff directly, reran `bin/build`/`bin/test` (clean, 7/7),
     then a fresh, separate headless-Chromium/CDP session reproducing
     every case above plus the Greek-π regression — all matched.
+- **Real matrix×matrix multiplication via `*` — 2026-12-02.** A user
+  reported "I can't get matrices multiplied by *" — a genuine,
+  previously-undocumented scoping gap, not a bug: scalar×matrix
+  multiplication shipped 2026-11-25 (see the dated entry above), but
+  matrix×matrix was deliberately left unimplemented at the time and
+  that follow-on was never written into `TODO.md`, so there was no
+  record it was still missing until the user hit it live.
+  - Extended `broadcast()`'s existing `opName === "*"` branch (the same
+    branch the scalar case already uses) with the standard
+    linear-algebra definition: for an m×n matrix times a p×q matrix,
+    requires `n === p`; result is m×q with
+    `result[i][j] = sum_k A[i][k]*B[k][j]` (row dot column, not
+    elementwise). A dimension mismatch throws a specific, named error
+    (`"matrix multiplication requires the left matrix's column count
+    (n) to equal the right matrix's row count (p)"`) rather than
+    falling through to the old generic "not supported" message, which
+    would now be actively misleading.
+  - Deliberately scoped to `*` only, mirroring exactly how the scalar
+    case itself was scoped narrowly when it shipped — matrix+matrix,
+    matrix-matrix, and any matrix division (either direction) all
+    still throw their original "not supported" error, confirmed
+    unchanged rather than assumed.
+  - A 1×1 matrix needed no special-casing — the general m×n rule
+    handles it correctly on its own, confirmed rather than assumed.
+  - Verified with a Node-level extraction (hand-computed:
+    `[[1,2],[3,4]]·[[5,6],[7,8]] = [[19,22],[43,50]]`; a non-square
+    2×3·3×2 case `[[58,64],[139,154]]`; a 2×2·3×3 dimension mismatch
+    throwing with both counts named; `A+A`/`A-A`/`A/2`/`2/A` all still
+    throwing exactly as before; `A*2`/`2*A` scalar paths unchanged;
+    `1×1` and `A*identity` sanity checks) and live, building real named
+    matrices through the app's own matrix-entry keyboard path
+    (`claude-in-chrome` connected this session). `bin/build`/`bin/test`
+    clean (7/7) throughout — a `notebook.html`-only change. `README.md`
+    and the F1 help overlay's Matrices table updated to document the
+    new dimension rule and that `+`/`-`/division between two matrices
+    is still unsupported. **Independently re-verified by the manager**:
+    read the full diff directly, reran `bin/build`/`bin/test` (clean,
+    7/7), then a separate headless-Chromium/CDP session calling
+    `evaluateLatex()` directly against freshly-built `{__matrix:true}`
+    values (not reusing the implementing session's own script) —
+    reproduced the same `[[19,22],[43,50]]` and `[[58,64],[139,154]]`
+    results by hand, the named dimension-mismatch error, and confirmed
+    `A+A`/`A-A`/`\frac{A}{2}` still throw the original message and
+    `2\cdot A` still scalar-multiplies correctly.
 - **Physical units, Phase 1 of 2** — a new `{__quantity: true, value,
   dims, displayUnit}` tagged value type (the matrix-tagged-value
   convention, `{__matrix:true,...}`, applied to a second shape), fully
