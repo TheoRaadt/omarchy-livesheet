@@ -9,8 +9,8 @@ enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
 Last updated: 2026-12-03 (multi-line copy, fixed for real this time —
-see below — plus a single-letter-name limitation newly noted in Known
-rough edges). Physical units Phase 2, the text-field line
+see below — plus a new Open item: subscript-based compound names
+`K_A`, fully scoped, not yet built). Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -220,6 +220,96 @@ notes and the known rough edges below.
   `frontend` (this is a new keyboard-navigation feature, not a bug fix,
   since nothing resembling the expected behavior exists to be broken).
 
+- **Multi-letter variable/matrix/function names, via a subscript
+  (`K_A`), not bare concatenation.** User hit the single-letter-name
+  limit 2026-12-03 (see the same-day `PROGRESS.md` entry) wanting a
+  two-letter matrix name (`KA`). Scoped by the manager (not a quick
+  fix — real grammar surface), then the user picked the direction via
+  `AskUserQuestion`:
+  - **Bare concatenation (`KA` as a literal two-letter name) is
+    REJECTED, not just deferred** — it's a correctness trap, not a
+    missing feature. `parseTerm()`'s implicit-multiplication lookahead
+    already treats any two adjacent letters with no operator as
+    `x*y` (the backbone of how every single-letter-heavy formula in
+    this app already reads); if `matchIdentifierAt()` ever greedily
+    matched multiple letters, defining `KA:=...` anywhere in a
+    document would silently flip the meaning of `K` next to `A`
+    ANYWHERE ELSE it occurs too — a silent, retroactive regression on
+    existing documents, not an additive change. Do not implement this,
+    even if asked again later without this context.
+  - **Chosen direction: subscript names** (`K_A`, `F_1`, `v_\beta`,
+    rendered with a real subscript) — matches how real engineering
+    notation already disambiguates this (nobody writes `KA` on paper
+    to mean one compound thing). The design work below is the
+    manager's own scope-bounding pass (read the actual code first,
+    not guessed) — treat it as non-negotiable constraints for whoever
+    implements this, not open questions to re-litigate:
+    1. **The `_` subscript is already claimed** by matrix indexing
+       (`M_{i,j}`/`M_i`, `parseAtom()` ~line 3294 on), gated at
+       evaluation time on the base identifier already being bound to
+       a matrix (`"K_...: subscript indexing requires a matrix
+       variable"` otherwise). Confirmed empirically this is genuinely
+       free, unclaimed territory for a NEW compound name: today,
+       typing `K_A:=5` does nothing useful at the definition site —
+       `parseDefinitionLHS()` only ever matches ONE `matchIdentifierAt()`
+       token (just "K"), so `rest` comes back as `"_A:=5"`, which
+       every one of its 8 call sites (grep `parseDefinitionLHS(` to
+       find them all — the `[` matrix-trigger gate, the function-vs-
+       variable check, several others) already rejects as "not a
+       recognized `:=`/`(` continuation." No existing behavior to
+       preserve there.
+    2. **The one change needed at definition sites**:
+       `parseDefinitionLHS()` itself, and ONLY it — after matching the
+       base token, optionally also consume a trailing `_` + subscript
+       (confirm MathQuill's actual bare-vs-`{...}`-braced emission for
+       a typed subscript here, the same empirical check the existing
+       `M_{i,j}` comment already did for the indexing case — don't
+       assume it's identical without checking), and return the
+       COMBINED string (`"K_A"`) as `name`. Every one of the 8 call
+       sites only ever inspects `rest`/treats `name` as an opaque
+       string key already — none of them should need their own
+       changes, but verify each one live rather than assuming.
+    3. **The one change needed at use sites**: `parseAtom()`'s existing
+       `_` branch (~3311) needs ONE new check inserted BEFORE its
+       current "requires a matrix variable" error: if the combined
+       `ident + "_" + <subscript text>` is already a registered key in
+       `vars`/`funcs`, resolve it as that compound identifier instead.
+       Falls through to today's exact indexing behavior, completely
+       unchanged, whenever no such compound name is registered — zero
+       regression risk to any existing `M_{i,j}` usage, since nothing
+       produces a compound-named registry entry until this feature
+       ships, and even then only for names someone actually defines.
+    4. **Scope the subscript itself, for a NEW compound name
+       specifically** (indexing's own subscript grammar is untouched
+       and can stay broader): exactly one `matchIdentifierAt()` token
+       (a single Latin letter or Greek command, e.g. `K_A`, `K_\beta`)
+       or a non-negative integer literal (`F_1`, `F_2` — the common
+       "indexed variable family" convention, Mathcad has this too, a
+       natural bonus beyond the user's own literal example). Explicitly
+       OUT of scope: a multi-letter word subscript (`K_max`), a nested
+       subscript (`K_{A_1}`), and a negative/expression subscript for
+       a NAME as opposed to an INDEX (where those already legitimately
+       work and must keep working).
+    5. **Compound names are flat, unrelated keys** in the same
+       `vars`/`funcs` namespace single-letter names already use — `K`
+       and `K_A` are two completely independent identifiers with no
+       hierarchical relationship, same as `K` and `x` are today. Don't
+       invent a "K has sub-members" model.
+    6. **Applies uniformly to variables, matrices, AND function
+       definitions** (`f_1(x):=...` too) for architectural consistency
+       — all three already share `parseDefinitionLHS()`, so there's no
+       principled reason to allow it for one and not the others.
+  - Still needs, as real empirical/UX discovery (not yet done, leave
+    to whoever implements this): confirming MathQuill's subscript
+    LaTeX emission in the definition-typing context specifically (not
+    just the already-confirmed indexing-RHS context), a full regression
+    pass on every existing `M_{i,j}`/`M_i` indexing test, confirming
+    autocomplete/inline-completion has no interaction (should be none —
+    it only ever suggests built-in function names, never user-defined
+    identifiers — but verify), and confirming a compound-named result
+    displays correctly (should be automatic, since it's just a longer
+    string key, but verify). Route to `frontend` once picked up.
+
 ## Known rough edges (not queued, revisit only if real use asks for them)
 
 - A `for`'s collection field only accepts a reference to an
@@ -232,17 +322,4 @@ notes and the known rough edges below.
 - A structure that's been typed into at all still can't be one-shot
   deleted via Backspace — intentional safety scope (see `PROGRESS.md`),
   not a gap.
-- **Variable/function/matrix names are limited to a single Latin
-  letter or single Greek command token, project-wide** —
-  `matchIdentifierAt()`/`parseDefinitionLHS()` in `src/notebook.html`.
-  A user hit this 2026-12-03 expecting a two-letter name (`KA`) to
-  work for a named matrix; it silently never becomes a real matrix at
-  all (`parseDefinitionLHS("KA:=")` parses it as name `K` with leftover
-  text `A:=`) — see `PROGRESS.md`'s same-day entry. Pre-existing,
-  long-standing, deliberate scope (README.md already documents
-  single-letter names for function definitions) — not queued as work
-  unless/until the user decides they want multi-letter names
-  supported, which would be a real grammar change across the whole
-  evaluator (identifier matching, definition parsing, the `[`
-  matrix-trigger gate, autocomplete, probably more), not a quick fix.
 
