@@ -47,6 +47,30 @@ result-widget type, a statement kind in program blocks, ...), grep for
 every place that already branches on the existing kinds, not just the
 places directly relevant to the feature you're building.
 
+**A line's own top-level container needs its `_line` back-reference
+stamped by whoever creates it — and this can go unnoticed for a long
+time if nothing ever resolves "which line" the generic way.** Several
+converters build a brand-new top-level container for a line (`line.el.
+replaceWith(container); line.el = container;`) — `createPendingLine()`/
+`buildProgramContainer()`/`convertToText()`/`revertTextToPending()` all
+correctly set `container._line = line` on it, but `buildMatrixContainer()`
+and `convertToGraph()` didn't (found 2026-12-03, building multi-line
+selection). This was invisible for a long time because nothing before
+that feature ever resolved "which line is this" via the generic
+`.closest(".line")._line` pattern — every existing feature used a MORE
+SPECIFIC selector with its own already-correctly-stamped reference
+(a matrix cell's own `cellEl._line`, `.program-field`, `.text-math-field`,
+`.math-line, .graph-line`). The first feature to need the fully generic
+form is what exposed the gap, silently: `Shift+ArrowDown` with focus
+inside a matrix cell or a graph's expression field did nothing at all,
+no error. **How to apply**: whenever a new feature is the first to
+resolve "which line" via a broad `.closest(".line")` selector rather
+than reusing an existing narrow one, verify `_line` is actually set for
+EVERY line type live, not just the ones you happened to test first —
+this is the same "every per-kind dispatcher needs every case" failure
+shape as section 1 above, just for a per-line *property* instead of a
+per-line-type *switch branch*.
+
 ## 2. The "fresh pending line's first keystroke" timing gap generalizes to ANY new keydown-tracked feature
 
 The global capture-phase keydown listener resolves a keystroke's

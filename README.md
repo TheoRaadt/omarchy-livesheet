@@ -22,7 +22,11 @@ Inside a math field:
 
 - Numbers, letters, and operators render as proper math as you type
   (MathQuill)
-- `:` becomes `:=` — for defining a variable, e.g. `a:2` renders as `a := 2`
+- `:` becomes `:=` — for defining a variable, e.g. `a:2` renders as `a := 2`.
+  Variable, function, and matrix names are all a single Latin letter or
+  a single Greek letter (see Greek letters below) — a two-letter name
+  like `KA:=` doesn't become a definition at all, it's just typed as
+  literal text.
 - The same shortcut also defines a single-letter **function** of one or
   more single-letter parameters, e.g. `f(x):x^2+4` renders as
   `f(x) := x^2 + 4`, or `f(x,y):\sqrt{x^2+y^2}` renders as

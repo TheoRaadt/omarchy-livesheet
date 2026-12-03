@@ -54,6 +54,65 @@ recurring schedule needs to run fully async with its own
 timeout-and-kill guard — pick whichever of those two matches what
 you're adding, not a third pattern.
 
+## `WebEngineView` has no clipboard-write permission by default — and a missing grant hangs, it doesn't error
+
+A regular browser tab auto-grants `navigator.clipboard.writeText()`
+for a synchronous, user-gesture-triggered call with no prompt;
+`WebEngineView` doesn't. With no `onPermissionRequested` handler, the
+page's Promise never resolves OR rejects — no console error, nothing
+to catch in JS, just a permanent hang. Fix: grant it explicitly in
+`Main.qml`:
+```qml
+onPermissionRequested: function (permissionRequest) {
+    if (permissionRequest.permissionType === WebEnginePermission.PermissionType.ClipboardReadWrite)
+        permissionRequest.grant()
+}
+```
+(Confirm the exact QML type/enum name against the installed Qt
+version's own `qwebenginepermission.h`/`plugins.qmltypes` — this API's
+shape has changed across Qt 6.x, don't assume an older version's name.)
+
+**That grant alone is not sufficient, though — only necessary.**
+Once granted, `navigator.clipboard.writeText()` resolves its Promise
+successfully inside the embedded view, but under a native-Wayland
+top-level window hosting an embedded QtWebEngine/Chromium view, the
+write does not *reliably* reach the real OS/Wayland clipboard —
+confirmed live (2026-12-03): `wl-paste` showed nothing/stale content
+immediately after an apparently-successful `writeText()` call, via
+both a synthetic CDP keydown and a genuine physical `wtype` keypress
+with the window verifiably OS-focused the whole time (`hyprctl
+activewindow` + a `grim` screenshot). A control test — an ordinary
+desktop Chromium window's own Ctrl+C in the same session — round-
+tripped through `wl-paste` correctly right after, ruling out a blanket
+Wayland-clipboard problem in this environment; it's specific to
+QtWebEngine's web Clipboard API under this embedding, and the first
+verification pass that showed it working most likely won a timing
+race rather than proving the mechanism sound (see
+`livesheet-live-verify` on why one passing async-boundary check isn't
+enough evidence).
+
+**The actual fix: route the write through Qt's own `QClipboard`
+instead of the web Clipboard API.** Add a
+`Q_INVOKABLE void Backend::setClipboardText(const QString &text)` that
+calls `QGuiApplication::clipboard()->setText(text)`, and reach it from
+the page the same `window.location.href = "livesheet:..."` fake-
+navigation way `exportLatex`/`exportPdf` already do (stash the text on
+a JS global first, since the `onNavigationRequested` → `runJavaScript`
+round-trip to read it back is async): `Main.qml`'s
+`onNavigationRequested` gets a new branch that does
+`preview.runJavaScript("window.__pendingClipboardText || ''", function
+(text) { backend.setClipboardText(text) })`. Keep the permission grant
+anyway even once nothing calls `navigator.clipboard.*` directly
+anymore — it's a harmless no-op, and removing it would make any
+*future* direct caller hang again instead of failing cleanly.
+
+General lesson: any browser permission-gated Web API (clipboard,
+notifications, geolocation, media capture, ...) called from inside
+`WebEngineView` needs this same two-part check — does it need a
+permission grant at all, and does a granted/resolved call actually
+reach the native resource it claims to, not just assumed from how it
+behaves in headless/regular-browser Chromium.
+
 ## When QtTest alone is not enough
 
 `bin/test` (QtTest, offscreen Qt platform) is the right tool for

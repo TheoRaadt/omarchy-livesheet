@@ -49,6 +49,28 @@ question into exactly one of these:
    genuinely different end-user capability — that's a decision about
    *what was asked for*, not *how to build it*.
 
+   **A single request can hide two independent forks stacked on top
+   of each other — ask them one at a time, not as one combined
+   question.** "I can't copy multiple items, can you make it do so?"
+   (2026-12-03) looked like one scope question but was actually two:
+   (i) multiple *what* — whole lines, or cells within one matrix? —
+   and (ii) copy *to where* — out of the app (a bug report, a chat),
+   or back into the document itself? Asking both in one round would
+   have forced the user to reason about a 2×2 combinatorial space
+   before they'd even confirmed the first axis. Asked sequentially
+   instead: (i) whole lines, then (ii) copy-out only, no paste-back-in.
+   The second answer alone cut the feature in half — no clipboard
+   round-trip format, no per-line-type deserialization, nothing to
+   reconstruct — and reusing an existing export function
+   (`collectDocument()`) as the serialization instead of inventing a
+   new one became obvious once "copy-out, readable text" was pinned
+   down. Answering (ii) first would have made (i) land the same way,
+   but don't assume that ordering generalizes — ask about the
+   *destination/effect* fork before the *target/scope* fork when one
+   plausible answer (copy-out-only here) would make the other question
+   almost moot either way; otherwise ask whichever fork's answer most
+   changes what the other question even means.
+
 For an unusually large feature (bigger than anything built so far),
 consider also splitting the actual delegation into phases once scope
 is settled — build the core architecture end-to-end against a small,

@@ -223,6 +223,24 @@ stderr for `"CONSOLE"` to see what actually happened in-page.
   isn't what's actually under test (it wasn't, for testing a `for`
   loop iterating `row()`/`col()` — the insertion keybindings were
   unrelated, already-shipped code).
+- **One passing live check is not reliable evidence for an effect
+  that crosses the Qt/web boundary asynchronously** (a page's
+  JS Promise reaching into a native OS resource like the real
+  clipboard, not just the page's own DOM/JS state). Confirmed
+  2026-12-03: a `WebEngineView` clipboard-permission fix was verified
+  live right after shipping — synthetic CDP Ctrl+C, checked the real
+  OS clipboard via `wl-paste`, got exactly the expected text — and
+  reported working. The underlying mechanism (`navigator.clipboard.
+  writeText()` resolving its Promise inside the embedded view without
+  reliably reaching the real Wayland clipboard) was still broken; that
+  one passing check had most likely won a timing race, and a user hit
+  the real failure shortly after. **How to apply**: for any fix whose
+  effect crosses an async boundary into a different runtime, don't
+  treat one passing live check as proof the mechanism is sound — rerun
+  it a few times, or better, prefer a synchronous bridge over an async
+  one when verifying (and when fixing — see `livesheet-backend-
+  gotchas`'s `WebEngineView`-clipboard entry for the concrete case this
+  came from).
 - **Test a brand-new line's very first keystroke separately from "a
   line that already has one character typed."** A modifier-key
   shortcut (`Ctrl+<letter>`) behaves differently on a genuinely fresh
