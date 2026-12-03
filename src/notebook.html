@@ -7240,6 +7240,65 @@
         return;
       }
 
+      // --- Plain End/Home: jump to the TRUE end/start of the current
+      // field's whole content, not just the cursor's immediate sub-block.
+      // TODO.md's End/Home item, reproduced live: MathQuill's own
+      // built-in plain-"End"/"Home" keystroke handling resolves to
+      // `cursor.insAtRightEnd(i.parent)`/`insAtLeftEnd(i.parent)` (see
+      // mathquill.min.js's keystroke() switch) — the cursor's IMMEDIATE
+      // parent block, not the field's outermost root block. For a flat
+      // expression with no nested structure that's the same thing (which
+      // is why "1+2+3+4+5" looked fine) — but the moment the cursor is
+      // inside ANY nested sub-block (a fraction's numerator/denominator,
+      // a sqrt's radicand, an exponent...), which is most real formulas,
+      // plain End/Home only reaches the edge of THAT inner block, never
+      // the real end/start of the line. Confirmed: typing "1+23/4+5",
+      // moving into the numerator between "2" and "3", then pressing End
+      // landed right after the "3" (still inside the fraction) instead
+      // of after the "5".
+      //
+      // Fixed by resolving the actual field under the cursor via
+      // resolveMathField() — already used by Greek-letter insertion/the
+      // integral trigger/code-completion, so this covers a plain
+      // math-line/graph-line field, a matrix cell's own field, a program
+      // field, and a text-field line's embedded math region all for
+      // free — and calling its own `.moveToRightEnd()`/`.moveToLeftEnd()`
+      // (already used elsewhere in this file, e.g. the program-field/
+      // text-segment "=" handling) instead of letting MathQuill's
+      // default run. Those go through `moveToDirEnd()`, which targets
+      // `this.__controller.root` — the field's own OUTERMOST block —
+      // unlike the default keystroke handler's `i.parent`.
+      //
+      // Deliberately scoped to ONE field/cell's own content, matching
+      // the spreadsheet convention (End moves within the current cell,
+      // not to some other cell): a matrix cell's End/Home only reaches
+      // that cell's own true end/start, same for a text-field line's
+      // embedded math region — moving BETWEEN cells/segments is already
+      // Tab's job (see the matrix-cell/text-segment Tab handling below),
+      // not End/Home's. Only the bare key is claimed here (no
+      // modifiers): `Ctrl-End`/`Ctrl-Home`/`Shift-End`/`Shift-Home`/
+      // `Ctrl-Shift-End`/`Ctrl-Shift-Home` are untouched and fall through
+      // to MathQuill's own handling, which already targets the true root
+      // for the Ctrl variants (confirmed in mathquill.min.js) — there's
+      // no bug there to fix, and overriding selection behavior nobody
+      // reported as broken isn't this fix's job. A plain contenteditable
+      // line (a pending/heading line, or a text-field line's own
+      // plain-text segment) isn't a MathQuill field at all —
+      // resolveMathField() returns null there — so this block is a
+      // complete no-op for those and the browser's own native (already
+      // correct, see live regression check) Home/End handling runs
+      // unchanged.
+      if ((e.key === "End" || e.key === "Home") &&
+          !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        var endHomeField = resolveMathField(e.target);
+        if (endHomeField) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (e.key === "End") endHomeField.moveToRightEnd();
+          else endHomeField.moveToLeftEnd();
+          return;
+        }
+      }
+
       var mod = e.ctrlKey || e.metaKey;
       if (mod && !e.shiftKey && !e.altKey) {
         if (e.key === "s" || e.key === "S") {

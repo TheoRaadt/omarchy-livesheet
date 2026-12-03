@@ -173,3 +173,39 @@ not generic advice. Nothing here yet; this agent is new as of
   headless Chromium) is the only valid way to test it. Full gotcha now
   recorded in `livesheet-live-verify`'s SKILL.md so every future session
   picks it up automatically.
+
+- 2026-12-03: "End/Home doesn't move the cursor to the end/start of the
+  line" was NOT "no handling exists so nothing happens" — a plain flat
+  math line (e.g. "1+2+3+4+5") already worked fine, which almost led to
+  a false "not reproducible" conclusion. The real bug only shows up
+  once the cursor is nested inside ANY sub-block (a fraction's
+  numerator/denominator, a sqrt radicand, an exponent...), which is
+  most real formulas. Root cause: MathQuill's own built-in plain-
+  "End"/"Home" keystroke handler is `cursor.insAtRightEnd(i.parent)`/
+  `insAtLeftEnd(i.parent)` (see mathquill.min.js's keystroke() switch)
+  — the cursor's IMMEDIATE parent block, not the field's outermost
+  root. For a flat expression, parent IS the root, so it looked
+  correct; reproduced the real gap by typing "1+23/4+5", moving into
+  the numerator between "2"/"3", pressing End, and getting "239"
+  (stayed inside the fraction) instead of "23...+59" (true end of
+  line). Useful side-discovery while reading mathquill.min.js's same
+  keystroke switch: `Ctrl-End`/`Ctrl-Home` are ALREADY bound to
+  `cursor.insAtRightEnd(n.root)`/`insAtLeftEnd(n.root)` — the correct,
+  true-root behavior — so this is a real, intentional MathQuill
+  convention (plain End/Home = current sub-block, Ctrl+End/Home = whole
+  field), not an oversight; confirming it in the minified source first
+  is what made it safe to leave Ctrl/Shift variants completely
+  untouched in the fix rather than guessing whether they needed
+  patching too. Fixed in notebook.html's document-level keydown
+  listener by resolving the field via the already-existing
+  resolveMathField() helper and calling its public
+  `.moveToRightEnd()`/`.moveToLeftEnd()` API (already used elsewhere in
+  the file for the same "jump to true end" need) instead of letting
+  MathQuill's default run — one `resolveMathField()` call transparently
+  covers matrix cells, program fields, and text-field embedded math
+  regions too, with no per-line-type special-casing needed. Lesson:
+  when a "doesn't work" report turns out to work in the simplest case,
+  don't conclude "not reproducible" — check whether the simplest case
+  is actually degenerate (no nesting, single segment, etc.) for the
+  mechanism being tested, and retry with a structurally richer case
+  before ruling it out.

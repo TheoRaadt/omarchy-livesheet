@@ -8,7 +8,7 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-11-30. Physical units Phase 2, the text-field line
+Last updated: 2026-12-03. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -44,22 +44,26 @@ error, a program block's error/matrix-result widget was never
 cleared on edit (closing the `createProgramField()` rough edge below
 for good, not just the error case), a quantity-valued bare program
 result wrongly showed "not finite", and two stale comments — all
-fixed and independently re-verified, see `PROGRESS.md`. Two new
-user-reported gaps queued below: `End`/`Home` not reaching the real
-end/start of a line, and `PageUp`/`PageDown` doing nothing useful.
-Also shipped 2026-12-02, same day: matrix cells may now hold a
-unit-bearing quantity (e.g. `5kg`), with `+`/`-`/scalar-or-matrix
-`*`/scalar `/` all correctly combining units per-cell the same way
-plain scalar arithmetic already does (mismatched units on `+`/`-`
-throw a clear error, same as the existing dimension-mismatch
-errors) — `det`/`trace`/`rank`/`inverse`/`eigenvals` deliberately
-still reject a matrix with unit-bearing cells (a clear, named error,
-not silent NaN) rather than attempt a dims-aware rewrite of each;
-`^T` (transpose) was already safe unchanged, since it only reorders
-cells. See `PROGRESS.md` for the full writeup. The unnamed/inline
-matrix literal item just below remains open and unrelated — that's
-about typing `[...]` directly in an expression without naming it
-first, a separate gap from unit support.
+fixed and independently re-verified, see `PROGRESS.md`. One new
+user-reported gap remains queued below: `PageUp`/`PageDown` doing
+nothing useful (a separate `End`/`Home` gap, reported the same day,
+is fixed too — see `PROGRESS.md`). Also shipped 2026-12-02, same
+day: matrix cells may now hold a unit-bearing quantity (e.g. `5kg`),
+with `+`/`-`/scalar-or-matrix `*`/scalar `/` all correctly combining
+units per-cell the same way plain scalar arithmetic already does
+(mismatched units on `+`/`-` throw a clear error, same as the
+existing dimension-mismatch errors) — `det`/`trace`/`rank`/`inverse`/
+`eigenvals` deliberately still reject a matrix with unit-bearing
+cells (a clear, named error, not silent NaN) rather than attempt a
+dims-aware rewrite of each; `^T` (transpose) was already safe
+unchanged, since it only reorders cells. The unnamed/inline matrix
+literal item just below remains open and unrelated — that's about
+typing `[...]` directly in an expression without naming it first, a
+separate gap from unit support. Also fixed 2026-12-03: `End`/`Home`
+only reached the edge of the cursor's current nested sub-block (a
+fraction, sqrt, exponent, ...) instead of the true end/start of the
+whole field — see `PROGRESS.md` for the full root-cause writeup.
+See `PROGRESS.md` for all of the above in full.
 Nothing else is currently queued beyond the always-out-of-scope
 notes and the known rough edges below.
 
@@ -181,16 +185,6 @@ notes and the known rough edges below.
     symbolic-simplification engines (those ARE the deep, decades-built
     core of those specific products — not a gap to close, a different
     scale of product entirely).
-
-- **`End` doesn't move the cursor to the end of the line.** User-reported
-  2026-12-02. `notebook.html` has no `End`/`Home` key handling anywhere
-  (checked: no `e.key === "End"` or `"Home"` case exists at all) — both
-  keys fall through to whatever MathQuill/the browser does by default,
-  and that default isn't landing at the actual end of the line's full
-  content. Needs diagnosis first (what MathQuill's own `End` handling
-  actually does inside a math field, and whether the gap is within one
-  MathQuill field vs. across a text-field line's multiple segments) —
-  route to the `debugger` subagent, don't pre-design the fix.
 
 - **`PageUp`/`PageDown` don't do anything useful.** User-reported
   2026-12-02. Same shape of gap as the `End`/`Home` item above: checked,

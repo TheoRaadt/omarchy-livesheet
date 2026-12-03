@@ -2728,3 +2728,75 @@ below was verified by building (`bin/build`), running the backend tests
     plain-number regression on `P`/`Q` (scalar×, matrix×, `+`, `-`,
     `/scalar`, `^T`) → all unchanged from before this feature.
     `bin/build`/`bin/test` both clean (7/7).
+
+- **2026-12-03 — Fixed `End`/`Home` not reaching the real end/start of
+  a line.** User-reported. The manager's upfront framing ("no
+  `End`/`Home` handling exists anywhere, so it just falls through to
+  whatever the default does") turned out to name the right absence
+  but the wrong mechanism, and almost led to a false "not
+  reproducible" conclusion: a flat line with no nested structure
+  (`1+2+3+4+5`) already worked correctly with zero changes.
+  - Root cause, confirmed live by the `debugger` subagent (not
+    guessed): MathQuill's own built-in plain `"End"`/`"Home"` keystroke
+    handling resolves to `cursor.insAtRightEnd(i.parent)`/
+    `insAtLeftEnd(i.parent)` (confirmed by reading
+    `src/mathquill/mathquill.min.js`'s own `keystroke()` switch) — the
+    cursor's IMMEDIATE parent block, not the field's true outermost
+    root. For a flat expression those are the same block, which is
+    why the simple case looked fine; the bug only appears once the
+    cursor is inside ANY nested sub-block (a fraction's numerator/
+    denominator, a sqrt's radicand, an exponent, ...) — i.e. most real
+    formulas. Reproduced: typing `1+23/4+5`, moving into the
+    fraction's numerator, pressing End landed right after the "3"
+    (still inside the fraction), not after the "5" at the true end of
+    the line.
+  - Side-finding that shaped the fix's scope: `Ctrl-End`/`Ctrl-Home`
+    are ALREADY bound (in MathQuill itself) to
+    `cursor.insAtRightEnd(n.root)`/`insAtLeftEnd(n.root)` — the true
+    root — so MathQuill's own convention is "plain End/Home = current
+    sub-block, Ctrl+End/Home = whole field." Confirmed correct,
+    existing behavior, not a second bug to fix.
+  - Fix: a new guarded block in the document-level capture-phase
+    `keydown` listener. On a bare (no modifiers) `End`/`Home`, resolves
+    the actual field under the cursor via the existing
+    `resolveMathField()` helper (already shared by Greek-letter
+    insertion/the integral trigger/inline code-completion — covers a
+    plain math/graph-line field, a matrix cell, a program field, and a
+    text-field line's embedded math region with zero per-line-type
+    special-casing needed), then calls its own `.moveToRightEnd()`/
+    `.moveToLeftEnd()` (MathQuill's public API, already used elsewhere
+    in this file) instead of letting the default handler run.
+    `moveToDirEnd()` targets `this.__controller.root` — the field's
+    true outermost block — which is the whole fix. `Ctrl`/`Shift`/`Alt`
+    modifiers are explicitly excluded from the guard, so
+    `Ctrl-End`/`Ctrl-Home`/`Shift-End`/`Shift-Home` fall through to
+    MathQuill's own unmodified handling (correct for the Ctrl variants
+    per the finding above; `Shift-End`/`Shift-Home` selection keeps the
+    same sub-block-scoped behavior as before — nobody reported that,
+    and it's flagged as a known, deliberately out-of-scope follow-up
+    rather than silently left undocumented).
+  - Deliberately scoped to ONE field/cell's own content — a matrix
+    cell's or text-field segment's End/Home reaches only that cell's/
+    segment's own true end/start, never jumps to another cell/segment
+    (the spreadsheet convention: End moves within the current cell,
+    moving BETWEEN cells is Tab's job, already handled elsewhere).
+  - Independently re-verified by the manager (fresh browser tab, a
+    from-scratch script dispatching a genuine synthetic
+    `KeyboardEvent("keydown", {key:"End"|"Home"})` on the focused
+    MathQuill textarea — valid for this fix specifically, since it
+    repositions the cursor via explicit JS calls rather than relying
+    on the browser's native default action): on a plain math line
+    with the cursor moved into a fraction's numerator, End correctly
+    placed a typed marker at the line's true end (`...+59`, not stuck
+    in the fraction); Home correctly placed it at the line's true
+    start (`91+...`). Same End test repeated on a matrix cell
+    containing an identical nested-fraction expression — the marker
+    landed at that cell's own true end, confirming the per-cell/
+    per-segment scoping. (A heading-line native-contenteditable
+    regression check was left to the subagent's own live verification
+    — a synthetic `dispatchEvent` doesn't trigger a browser's native
+    caret-movement default action for an untrusted event, so the
+    manager's own attempt at that specific check was inconclusive by
+    construction, not a finding; that code path is untouched by this
+    fix regardless.) `bin/build`/`bin/test` both clean (7/7), `node
+    --check` on the extracted script clean.
