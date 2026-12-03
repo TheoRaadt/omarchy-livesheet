@@ -112,5 +112,19 @@ ApplicationWindow {
             if (info.status === WebEngineView.LoadSucceededStatus)
                 preview.forceActiveFocus()
         }
+
+        // A regular browser tab auto-grants clipboard-write for a
+        // synchronous, user-gesture-triggered navigator.clipboard.writeText()
+        // call with no prompt; this embedded view doesn't, and with no
+        // handler at all to ever answer the permission request, the page's
+        // promise just hangs forever instead of resolving or rejecting (see
+        // the Ctrl+C-to-system-clipboard feature in notebook.html). The page
+        // is always our own bundled notebook.html, never third-party
+        // content, so there's no need to check the request's origin before
+        // granting.
+        onPermissionRequested: function (permissionRequest) {
+            if (permissionRequest.permissionType === WebEnginePermission.PermissionType.ClipboardReadWrite)
+                permissionRequest.grant()
+        }
     }
 }

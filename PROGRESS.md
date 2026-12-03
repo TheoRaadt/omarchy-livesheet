@@ -2800,3 +2800,110 @@ below was verified by building (`bin/build`), running the backend tests
     construction, not a finding; that code path is untouched by this
     fix regardless.) `bin/build`/`bin/test` both clean (7/7), `node
     --check` on the extracted script clean.
+
+- **2026-12-03 — Added multi-line selection and `Ctrl+C`-to-system-
+  clipboard copy.** User-reported: "for debugging i cant copy multiple
+  items in livesheet can you make it do so?" Scoped via two
+  `AskUserQuestion` rounds before delegating: (1) whole lines, not
+  matrix cells; (2) copy-OUT only, for pasting into a bug report/chat
+  — no paste-back-in/reconstruction into the document needed, which
+  substantially shrank the feature (no clipboard-format round-trip
+  design, no per-line-type deserialization).
+  - Frontend half (`frontend` subagent), all in `src/notebook.html`:
+    - `Shift+ArrowDown`/`Shift+ArrowUp` (no other modifiers) start/
+      extend a selection of whole consecutive lines — `lineSelection =
+      {anchorIdx, focusIdx}` (indices into `lines`), checked early in
+      the document-level capture-phase `keydown` listener, before the
+      matrix-cell block's own plain-ArrowUp/Down row-navigation and
+      before the completion dropdown's arrow handling, so neither is
+      affected when Shift isn't held.
+    - A new `.line-selected` CSS class (a background tint via a new
+      `--selection-bg` custom property, same explicit-light-value/
+      separate-dark-fallback split `--error` already uses) highlights
+      every selected line's own container.
+    - Selection clears eagerly: one blanket check at the very top of
+      the keydown listener clears on any keystroke except the extend
+      gesture itself and a `Ctrl+C` with 2+ lines selected; a
+      `focusin` listener clears on any real focus change (click, Tab,
+      Enter/Backspace stepping to a different line, ...) — this works
+      because extending the selection deliberately never calls
+      `.focus()` on anything itself, so the only way `focusin` fires
+      while a selection is active is some other, selection-ending
+      interaction.
+    - `Ctrl+C` is otherwise left completely alone (native per-field
+      copy, per this file's existing a/c/v/x convention); only
+      intercepted when 2+ lines are selected, in which case it builds
+      the clipboard text via a new `lineToDocEntry(line)` — factored
+      out of `collectDocument()` (used for LaTeX/PDF export), which is
+      now just `lines.map(lineToDocEntry)` with zero behavior change —
+      applied to the selected range and joined with `"\n"`, then
+      written via `navigator.clipboard.writeText(...)`. Reusing
+      `collectDocument()`'s own per-line-type dispatch (math/matrix/
+      program/graph/heading/text) instead of inventing a second
+      serialization was the manager's own scoping call before
+      delegating.
+    - **Pre-existing bug found and fixed along the way (not newly
+      introduced, but required for the feature to work on every line
+      type):** `buildMatrixContainer()` and `convertToGraph()` each
+      swap in a brand-new top-level container via
+      `line.el.replaceWith(container); line.el = container;` but,
+      unlike every other converter that does this
+      (`createPendingLine()`/`buildProgramContainer()`/
+      `convertToText()`/`revertTextToPending()`), never stamped
+      `container._line = line`. Invisible until now because nothing
+      before this feature ever resolved "which line" via the generic
+      `.closest(".line")._line` pattern (everything else used a
+      narrower, already-correctly-stamped selector). Symptom:
+      `Shift+ArrowDown` with focus inside a matrix cell or a graph's
+      expression field silently did nothing. Fixed with one line in
+      each function.
+  - Backend half (`backend` subagent): `navigator.clipboard.writeText()`
+    hung forever (never resolved or rejected) when run inside the real
+    compiled app, even though the exact same call worked fine in plain
+    headless Chromium. Root cause: `src/Main.qml`'s `WebEngineView` had
+    no `onPermissionRequested` handler at all — a regular browser tab
+    auto-grants clipboard-write for a synchronous, user-gesture-
+    triggered call with no prompt, but this embedded view doesn't, and
+    with nothing to ever answer the permission request, the promise
+    just hangs instead of rejecting. Fixed with a 14-line addition to
+    `Main.qml`'s `WebEngineView`:
+    ```qml
+    onPermissionRequested: function (permissionRequest) {
+        if (permissionRequest.permissionType === WebEnginePermission.PermissionType.ClipboardReadWrite)
+            permissionRequest.grant()
+    }
+    ```
+    No origin check needed — the view only ever loads the app's own
+    bundled `qrc:/notebook.html`, never third-party content. No
+    `notebook.html` changes needed once this was in place; the
+    existing `navigator.clipboard.writeText(selClipText)` call started
+    working as-is. This is the kind of platform-specific gap that only
+    shows up against the REAL compiled app, not headless/automated
+    Chromium — both subagents verified against `build/livesheet` via
+    `QTWEBENGINE_REMOTE_DEBUGGING`, not just a served copy of `src/`.
+  - Independently re-verified by the manager (fresh browser tab for
+    the frontend half; the manager's own separate CDP script against a
+    freshly-launched `build/livesheet` instance, not reusing either
+    subagent's own script, for the backend half):
+    - Selection extend/shrink/clamp-at-document-edges confirmed from a
+      math line, a matrix cell, and a graph's expression field (the
+      matrix/graph cases specifically exercising the `_line`-stamping
+      fix). Matrix cell's own plain (no Shift) `ArrowDown` row
+      navigation confirmed still works and does NOT activate line
+      selection. `Escape` and a real focus change both confirmed to
+      clear the selection and its highlight.
+    - `Ctrl+C` with exactly 2 lines selected (one math line, one named
+      matrix) correctly built a 2-line joined string containing the
+      math line's LaTeX and the matrix's `\begin{bmatrix}...` LaTeX,
+      correctly excluding an adjacent heading line outside the
+      selection.
+    - Against the real compiled app: launched `build/livesheet` with
+      its own fresh `QTWEBENGINE_REMOTE_DEBUGGING` port, created two
+      real lines via the app's own live globals, drove a real
+      `Shift+ArrowDown`-equivalent selection and a real `Ctrl+C`-
+      equivalent keydown via CDP, then confirmed via `wl-paste
+      --list-types`/`wl-paste` that the real OS/Wayland clipboard
+      actually received the two selected lines' text joined by `\n`
+      (previously held an unrelated `image/png`) — not just that the
+      JS promise resolved. Killed the test instance afterward.
+    - `bin/build`/`bin/test` clean (7/7) after both halves.

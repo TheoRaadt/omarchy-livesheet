@@ -11,3 +11,4 @@
 - [Units SI-prefix system](units-si-prefix-system.md) — kN/kPa/MHz/ns/uF/mN/\muF: \mu-space-in-latex() gotcha, longest-match base ordering, kg/cm/mm/km removed as redundant, units excluded from completion list
 - [Engineering-notation quantity format](engineering-notation-quantity-format.md) — formatEngineeringQuantity(), quantity-"=" only, renormalization loop, verified clean both levels
 - [Error result display](error-result-display.md) — appendErrorResult()/appendErrorResultInline(), the 4th has-result widget kind, --error custom property convention, createProgramField edit-cleanup gap found (not fixed)
+- [Multi-line selection + copy](multi-line-selection-copy.md) — Shift+Arrow select/Ctrl+C-to-clipboard: fixed a pre-existing missing-_line bug in buildMatrixContainer/convertToGraph; navigator.clipboard.writeText() HANGS FOREVER in real QtWebEngine app (no permission handler) — backend work needed, flagged not fixed

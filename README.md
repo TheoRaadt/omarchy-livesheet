@@ -422,13 +422,16 @@ untouched.
 | `Ctrl+Shift+T` | Inside a program block: insert `continue` |
 | `Ctrl+Shift+E` | Inside a program block: insert `return` |
 | `Ctrl+Shift+M` | Inside a text field: insert a live math region at the cursor |
+| `Shift+↓`/`Shift+↑` | Select a run of whole consecutive lines |
+| `Ctrl+C` (with 2+ lines selected) | Copy the selected lines to the system clipboard as text — for pasting elsewhere (a bug report, a chat), not for pasting back into the notebook |
 
 ### Greek letters
 
 `Ctrl+<letter>` for lowercase, `Ctrl+Shift+<letter>` for uppercase, in a
 math field, graph expression, or matrix cell. `a c v x` stay copy/paste/
-cut/select-all and plain `s q l` stay the app shortcuts above, so none of
-those six get a Greek mapping; `Ctrl+Shift+S`/`Ctrl+Shift+P` are also left
+cut/select-all (within a single field — `c` is only ever the multi-line
+copy above when 2+ whole lines are selected) and plain `s q l` stay the
+app shortcuts above, so none of those six get a Greek mapping; `Ctrl+Shift+S`/`Ctrl+Shift+P` are also left
 unmapped even though plain `s`/`q`/`l` are reserved only in their
 unshifted form — **Σ**/**Π** already mean something specific to this app
 (the summation/product shortcuts above), so letting them double as plain

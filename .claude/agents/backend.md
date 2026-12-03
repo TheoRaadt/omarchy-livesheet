@@ -99,3 +99,23 @@ turns out to be a generally-reusable pattern (not a one-off fact), fold
 it into that skill too, the same way frontend's lessons were (see
 `livesheet-live-verify`/`livesheet-add-ui-feature`/
 `livesheet-extend-evaluator` for the parallel frontend-side skills).
+
+**2026-12-03: `WebEngineView` silently has no clipboard-write
+permission by default — and the failure mode is a hang, not an
+error.** `notebook.html`'s `navigator.clipboard.writeText()` worked
+fine in plain headless Chromium but hung forever (never resolved,
+never rejected) inside the real compiled app. A regular browser tab
+auto-grants clipboard-write for a synchronous, user-gesture-triggered
+call with no prompt; `WebEngineView` doesn't, and with no
+`onPermissionRequested` handler to ever answer the request, the
+promise just hangs — no console error, no rejection, nothing to catch
+in JS. Fixed with a one-method `onPermissionRequested` handler on the
+view that grants `WebEnginePermission.PermissionType.ClipboardReadWrite`
+unconditionally (safe here since the view only ever loads the app's
+own bundled page, never third-party content). The QML type name/
+signal shape is Qt-version-specific — confirmed against this install's
+actual `qwebenginepermission.h`/`plugins.qmltypes` rather than assumed
+from a remembered older-Qt API. Any future feature trying to use a
+browser permission-gated API (clipboard, notifications, geolocation,
+media capture, ...) from inside `WebEngineView` needs the same check:
+don't assume headless-Chromium-works implies the real app will.

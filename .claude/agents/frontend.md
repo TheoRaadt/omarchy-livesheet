@@ -1083,3 +1083,65 @@ the ones below already were.
   that combination has no required test case, so left it throwing the
   existing generic "matrix arithmetic ... not supported" error rather
   than guessing at unrequested, unverified behavior.
+- **2026-12-03** — Built multi-line selection (Shift+ArrowUp/Down,
+  copy-out-only via Ctrl+C to the real OS clipboard — a debugging/bug-
+  report feature, never reconstructed back into the document). Two
+  findings:
+  1. **Found a genuine, pre-existing, generalizable gap**:
+     `buildMatrixContainer()` (both matrix converters) and
+     `convertToGraph()` each build a brand-new top-level `<div
+     class="line ...">` via `line.el.replaceWith(container); line.el =
+     container;` but — unlike `createPendingLine()`/
+     `buildProgramContainer()`/`convertToText()`/`revertTextToPending()`,
+     which all do this — never stamped `container._line = line`. Never
+     noticed before because nothing in the codebase resolved "which
+     line is this" via the generic `.closest(".line")._line` pattern;
+     every existing feature uses a MORE SPECIFIC selector with its own
+     correctly-stamped reference (`.matrix-cell`'s own `cellEl._line`,
+     `.program-field`, `.text-math-field`, `.math-line, .graph-line`).
+     This new feature is the first to need the fully generic form, and
+     that's what exposed it: Shift+ArrowDown pressed with focus inside
+     a matrix cell or a graph's expression field silently failed to
+     activate/extend the selection (fell through to the matrix-cell's
+     own plain-arrow row-nav instead, since `.closest(".line")._line`
+     came back `undefined`). Fixed with one line in each function,
+     mirroring the established convention. Lesson: the "every line.type
+     dispatcher needs a case for every type" rule isn't just about
+     `focusLine()`/`collectDocument()`/`collectDefinitions()` — a line
+     type's own `_line` stamp on its TOP-LEVEL container is effectively
+     the same kind of per-type checklist item, it had just never been
+     exercised generically before. Whenever adding a feature that
+     resolves "which line" via a broad selector for the first time
+     (rather than reusing an existing narrow one), verify `_line` is
+     actually set for EVERY line type live, not just the ones tested
+     first (math/heading, in this case, both already worked and masked
+     the gap for a while).
+  2. **`navigator.clipboard.writeText()` hangs forever (never resolves
+     OR rejects) inside the real compiled QtWebEngine app** — confirmed
+     via a genuine CDP `Runtime.evaluate(..., awaitPromise: true)` call
+     against `QTWEBENGINE_REMOTE_DEBUGGING=<port> build/livesheet`
+     timing out past 120s with zero response, and separately confirmed
+     the real OS clipboard (`wl-paste --list-types` under Wayland) was
+     never actually written to. Root cause (read, not guessed):
+     `src/Main.qml`'s `WebEngineView` has NO `onPermissionRequested`
+     handler at all — unlike a regular Chrome tab (which typically
+     auto-grants `clipboard-write` for a synchronous call from a
+     trusted user-gesture handler with no prompt), QtWebEngine
+     evidently does not extend that default to this embedded view, and
+     with nothing to ever answer the permission request, the Promise
+     is left unsettled indefinitely rather than rejecting. This is
+     backend-shaped work (a `Main.qml` permission handler, and possibly
+     a new `Backend::setClipboardText()`-style QWebChannel bridge to
+     `QGuiApplication::clipboard()` if the QML-only fix doesn't actually
+     reach the system clipboard under Wayland) — stopped and reported
+     rather than guessing at the C++/QML side myself, per this file's
+     own standing instruction for exactly this situation. The JS half
+     (selection state, highlighting, clearing rules, building the
+     joined clipboard text via a `lineToDocEntry()` factored out of
+     `collectDocument()`) was fully live-verified independently by
+     monkey-patching `navigator.clipboard.writeText` in a headless-
+     Chromium test to intercept and check the exact text, so the only
+     unverified/blocked piece is the final native clipboard write
+     itself — worth remembering as a reusable split (verify the JS
+     logic independently of the one call that's actually blocked)
+     whenever a QtWebEngine permission-gated Web API is in play.

@@ -30,6 +30,9 @@
        two values (this one, and the fallback literal everywhere
        var(--error, ...) is actually used) were picked. */
     --error: #b3261e;
+    /* See .line-selected's own comment below for why this exists and
+       the same explicit-light-value/separate-dark-fallback split. */
+    --selection-bg: rgba(0, 0, 0, 0.08);
   }
   /* Shared by .help-overlay's own width and body.help-open's reserved
      space below, so the dock and the room made for it never drift out
@@ -66,6 +69,24 @@
     margin: 10px 0;
     outline: none;
     min-height: 1.4em;
+  }
+  /* Multi-line selection highlight (Shift+ArrowUp/Down, see the
+     document-level keydown listener below) — a plain background tint
+     on each selected line's own container, applied regardless of line
+     type (math/matrix/graph/program/text/heading/pending all share the
+     base ".line" class every line's own top-level element gets). Same
+     "swap background, let currentColor carry everything else"
+     convention the completion dropdown's own highlighted row
+     (.completion-item.completion-active) already uses, just a tint
+     rather than a full invert — several whole lines stay selected and
+     readable at once here, not one single dropdown row. Same explicit-
+     light-value/separate-dark-fallback split as .result-error's own
+     --error custom property, and for the same reason: one tint strong
+     enough to read against white paper would be far too strong against
+     the near-black dark-sheet default, and vice-versa. */
+  .line.line-selected {
+    background: var(--selection-bg, rgba(255, 255, 255, 0.12));
+    border-radius: 4px;
   }
   .line.pending {
     font-size: 1.3em;
@@ -755,6 +776,58 @@
 
     // Where a line currently sits in `lines`, or -1 if it's been removed.
     function indexOf(line) { return lines.indexOf(line); }
+
+    // Multi-line selection state (copy-OUT-only, for pasting a run of
+    // lines into a bug report/chat — never reconstructed back into the
+    // document): `anchorIdx`/`focusIdx` are indices into `lines`
+    // marking the two (inclusive) ends of a Shift+ArrowUp/Down
+    // selection, both null when no selection is active. Index-based
+    // rather than holding the line objects themselves, so "extend
+    // upward/downward" is a trivial +/-1 on a number on every
+    // keystroke rather than an indexOf() lookup each time.
+    //
+    // Deliberately does NOT track or move actual DOM focus while a
+    // selection is being extended — only this state and the
+    // .line-selected class on each affected line.el change. That one
+    // choice is what lets clearLineSelectionOnFocusChange() below treat
+    // ANY focusin event while a selection is active as "the selection
+    // ended by some means other than extending itself" for free (a
+    // click, Tab, Enter/Backspace stepping to a different line, ...)
+    // instead of this feature having to separately recognize every one
+    // of those paths.
+    var lineSelection = { anchorIdx: null, focusIdx: null };
+
+    function lineSelectionActive() {
+      return lineSelection.anchorIdx !== null;
+    }
+
+    // How many whole lines are currently selected (0 when inactive).
+    function lineSelectionCount() {
+      if (!lineSelectionActive()) return 0;
+      return Math.abs(lineSelection.focusIdx - lineSelection.anchorIdx) + 1;
+    }
+
+    // Removes the highlight from every line and drops the selection
+    // state. Safe to call whether or not a selection is actually active.
+    function clearLineSelection() {
+      if (!lineSelectionActive()) return;
+      for (var ci = 0; ci < lines.length; ci++) lines[ci].el.classList.remove("line-selected");
+      lineSelection.anchorIdx = null;
+      lineSelection.focusIdx = null;
+    }
+
+    // Re-applies .line-selected to exactly the lines currently between
+    // anchorIdx/focusIdx (inclusive, in either direction) and removes
+    // it from every other line — simplest to just resync every line's
+    // class each time rather than track an incremental diff, and this
+    // document is never large enough for that to matter.
+    function renderLineSelection() {
+      var lo = Math.min(lineSelection.anchorIdx, lineSelection.focusIdx);
+      var hi = Math.max(lineSelection.anchorIdx, lineSelection.focusIdx);
+      for (var ri = 0; ri < lines.length; ri++) {
+        lines[ri].el.classList.toggle("line-selected", ri >= lo && ri <= hi);
+      }
+    }
 
     // Focuses a plain contenteditable element with the cursor collapsed
     // to its end — the DOM has no built-in "focus and go to the end" op.
@@ -5364,6 +5437,19 @@
       container.className = "line matrix-line";
       line.el.replaceWith(container);
       line.el = container;
+      // Found 2026-12-03 while building multi-line selection (Shift+
+      // ArrowUp/Down + Ctrl+C): this was the one converter that built a
+      // brand-new top-level container via replaceWith() but never
+      // stamped it with _line, unlike createPendingLine()/
+      // buildProgramContainer()/convertToText() — because nothing
+      // before this feature ever needed to resolve a MATRIX line from
+      // an arbitrary descendant via plain `.closest(".line")._line`
+      // (the matrix-cell keydown handling below already gets its own
+      // line reference from each individual cellEl._line instead). Any
+      // new code relying on the general ".closest(\".line\")._line"
+      // pattern needs this for every line type, not just the ones that
+      // happened to need it already.
+      container._line = line;
       line.type = "matrix";
       line.rows = [];
       line.name = name || null;
@@ -6383,6 +6469,12 @@
       container.className = "line graph-line";
       line.el.replaceWith(container);
       line.el = container;
+      // See buildMatrixContainer()'s own 2026-12-03 comment above — the
+      // same missing-_line gap existed here too, for the same reason
+      // (nothing before the multi-line-selection feature ever needed to
+      // resolve a GRAPH line from an arbitrary descendant via plain
+      // `.closest(".line")._line`).
+      container._line = line;
       line.type = "graph";
       line.graphMode = "2d";
 
@@ -7201,6 +7293,20 @@
       if (completion.field && !completion.field.el().contains(e.target)) resetCompletion();
     }, true);
 
+    // Clears a multi-line selection the moment focus genuinely moves —
+    // requirement #3's "moving focus to a different line by a means
+    // other than extending the same shift-arrow selection" clause.
+    // Safe to fire unconditionally on every focusin while a selection
+    // is active: extending the selection itself (the keydown listener's
+    // own Shift+ArrowUp/Down handling below) never calls .focus() on
+    // anything, so it never triggers this — the only way a focusin
+    // fires while a selection is active is some OTHER interaction
+    // (click, Tab, Enter/Backspace stepping to a different line, ...),
+    // which is exactly the case this is meant to catch.
+    document.addEventListener("focusin", function (e) {
+      if (lineSelectionActive()) clearLineSelection();
+    }, true);
+
     // One global capture-phase listener handles every "this key means
     // something special" case in the app: Ctrl+S/Ctrl+Q (routed to Qt),
     // Ctrl+L (toggles paper mode, handled entirely here), Ctrl+<letter>/
@@ -7211,6 +7317,30 @@
     // handling does, which is what lets it override MathQuill's defaults
     // for keys like ":" and "\" instead of just supplementing them.
     document.addEventListener("keydown", function (e) {
+      // --- Multi-line selection: eager clear --------------------------
+      // Checked before literally everything else, including F1, so
+      // that "err toward clearing eagerly rather than trying to
+      // preserve the selection through unrelated interactions" (this
+      // feature's own spec) doesn't need every other branch below to
+      // separately remember to clear it. The ONLY two keystrokes that
+      // must NOT clear an active selection are the gesture that extends
+      // it (plain Shift+ArrowUp/Down, handled further down) and a
+      // Ctrl+C while 2+ lines are selected (the override further down
+      // in the "mod" block) — every other key, including a bare
+      // Escape, a letter that's about to be typed, or an unrelated
+      // Ctrl combo, clears it here first and then falls through to
+      // whatever that key already does. Checking the key's *shape*
+      // here (not e.g. "was this handled by the blocks below") is safe
+      // because those two gestures are mutually exclusive in shape
+      // from every other keystroke a keydown event can represent.
+      if (lineSelectionActive()) {
+        var selIsExtend = e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          (e.key === "ArrowDown" || e.key === "ArrowUp");
+        var selIsCopy = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey &&
+          (e.key === "c" || e.key === "C");
+        if (!selIsExtend && !selIsCopy) clearLineSelection();
+      }
+
       // --- F1 help overlay: highest priority in this whole listener ----
       // Checked before every other branch below (including the "mod"
       // Ctrl+S/Ctrl+Q/Ctrl+L block right after this one) so that once
@@ -7299,6 +7429,46 @@
         }
       }
 
+      // --- Multi-line selection: Shift+ArrowDown / Shift+ArrowUp ------
+      // Copy-OUT-only feature (debugging/reporting: select a run of
+      // whole lines, Ctrl+C them to the real OS clipboard as readable
+      // text — see the Ctrl+C override further down). No Ctrl/Meta/Alt,
+      // just Shift — the standard "shift+arrow extends a selection"
+      // convention any text editor uses, anchored at whichever line is
+      // currently focused and extended one line per press in the
+      // pressed direction. Checked here, early — well before the
+      // matrix-cell block further down has its OWN plain-ArrowUp/Down
+      // row-navigation (which must stay completely unaffected when
+      // Shift is NOT held; this block only ever matches when it is) —
+      // and before the inline-completion dropdown's own ArrowUp/Down
+      // handling, so an open dropdown never steals this combo either.
+      //
+      // `.closest(".line")` resolves ANY line type's own top-level
+      // container (every line's own createX() gives it the shared
+      // "line" class alongside its type-specific one — math-line,
+      // matrix-line, graph-line, program-line, text-line, pending,
+      // heading-*) rather than needing a per-type union of selectors
+      // the way resolveMathField()/resolveProgramField() do — this
+      // only cares WHICH WHOLE LINE is focused, never which field
+      // within it.
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        var selHostEl = e.target.closest ? e.target.closest(".line") : null;
+        var selHostLine = selHostEl && selHostEl._line;
+        if (lineSelectionActive() || selHostLine) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          if (!lineSelectionActive()) {
+            lineSelection.anchorIdx = indexOf(selHostLine);
+            lineSelection.focusIdx = lineSelection.anchorIdx;
+          }
+          var selDelta = e.key === "ArrowDown" ? 1 : -1;
+          var selNewFocus = lineSelection.focusIdx + selDelta;
+          if (selNewFocus >= 0 && selNewFocus < lines.length) lineSelection.focusIdx = selNewFocus;
+          renderLineSelection();
+          return;
+        }
+      }
+
       var mod = e.ctrlKey || e.metaKey;
       if (mod && !e.shiftKey && !e.altKey) {
         if (e.key === "s" || e.key === "S") {
@@ -7314,6 +7484,35 @@
         if (e.key === "l" || e.key === "L") {
           e.preventDefault(); e.stopImmediatePropagation();
           togglePaperMode();
+          return;
+        }
+        // --- Ctrl+C override: copy a 2+-line selection as text --------
+        // Normally Ctrl+C is left completely alone (native per-field
+        // copy — see this listener's own header comment on why a/c/v/x
+        // are deliberately untouched everywhere else). Only when a
+        // multi-line selection of 2 OR MORE lines is active does this
+        // intercept it instead, building the clipboard text by reusing
+        // collectDocument()'s own per-line-type serialization
+        // (lineToDocEntry(), factored out below so both this and
+        // collectDocument() share one dispatch instead of two) over
+        // just the selected range, joined with newlines, and writing
+        // that to the REAL OS clipboard via navigator.clipboard.writeText —
+        // this is copy-OUT only, per the feature's own scope: nothing
+        // here ever reads the clipboard or reconstructs lines back into
+        // the document. A single selected line (if ever reachable —
+        // see the Shift+ArrowUp/Down block above, which always extends
+        // by at least one line from the anchor on its very first press)
+        // deliberately does NOT hit this branch: native copy is fine
+        // for 0-or-1-line selections, so execution just falls through
+        // below exactly as if this whole feature didn't exist.
+        if ((e.key === "c" || e.key === "C") && lineSelectionCount() >= 2) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          var selLo = Math.min(lineSelection.anchorIdx, lineSelection.focusIdx);
+          var selHi = Math.max(lineSelection.anchorIdx, lineSelection.focusIdx);
+          var selClipText = lines.slice(selLo, selHi + 1).map(lineToDocEntry).map(function (entry) {
+            return entry.content;
+          }).join("\n");
+          navigator.clipboard.writeText(selClipText);
           return;
         }
       }
@@ -7851,6 +8050,57 @@
     // ready to type into.
     focusLine(createPendingLine());
 
+    // The one place that knows how to turn any single line into its own
+    // {type, content} export entry — factored out of collectDocument()
+    // below (which just maps this over every line) specifically so the
+    // multi-line-selection Ctrl+C override (see the document-level
+    // keydown listener above) can reuse the exact same per-line-type
+    // dispatch over just the selected range, rather than duplicating
+    // it. Per this file's own "every line.type dispatcher needs a case
+    // for every line type" lesson: this already covers every type that
+    // exists as of this writing (math/matrix/program/graph/heading-1/2/3/
+    // text/pending) — if a new line type is ever added, it needs a case
+    // here too, the same as focusLine()/collectDefinitions().
+    function lineToDocEntry(line) {
+      if (line.type === "math") return { type: "math", content: line.mathField.latex() };
+      if (line.type === "matrix") return { type: "math", content: matrixLatex(line) };
+      // A program block degrades to readable \text{...}-labelled LaTeX
+      // — see programExportLatex()'s own comment for why (no real
+      // LaTeX program-block environment to target, same situation a
+      // graph's own export comment below describes).
+      if (line.type === "program") return { type: "math", content: programExportLatex(line) };
+      // A graph has no plotted-image equivalent in the exported LaTeX —
+      // that would need an actual plotting package (pgfplots or
+      // similar) driven from sampled data, well beyond this app's
+      // scope — so it degrades to just the defining equation, "y = "
+      // (or, for a 3D surface, "z = ") plus whatever was typed, as a
+      // normal display equation. line.graphMode is set by renderGraph()
+      // the same way the on-screen label is, so this follows whichever
+      // mode was last detected rather than assuming 2D.
+      if (line.type === "graph") {
+        return { type: "math", content: (line.graphMode === "3d" ? "z=" : "y=") + line.mathField.latex() };
+      }
+      if (line.type === "heading-1") return { type: "title", content: line.el.textContent };
+      if (line.type === "heading-2") return { type: "paragraph", content: line.el.textContent };
+      if (line.type === "heading-3") return { type: "subparagraph", content: line.el.textContent };
+      // A text-field line (TODO.md's text-fields item): plain prose
+      // passed straight through, with each embedded math region's own
+      // typed LaTeX (never its evaluated result, same convention the
+      // "math" case above already follows) wrapped as inline LaTeX
+      // math mode — Backend::blocksToLatex (src/backend.cpp) passes a
+      // "text" block's content straight into the .tex output
+      // unmodified, so "\(...\)" is what actually renders as math
+      // there, confirmed against that file before picking this
+      // wrapping rather than some notebook.html-only convention.
+      if (line.type === "text") {
+        var textParts = line.segments.map(function (seg) {
+          return seg.type === "math" ? "\\(" + seg.field.latex() + "\\)" : seg.el.textContent;
+        });
+        return { type: "text", content: textParts.join("") };
+      }
+      return { type: "text", content: line.el.textContent };
+    }
+
     // Called from Qt (Main.qml's export dialog, via
     // runJavaScript("JSON.stringify(collectDocument())")) to gather the
     // whole document for export: an ordered list of {type, content}
@@ -7860,45 +8110,7 @@
     // specifically). A matrix line's own "matrix" type is a notebook.html
     // concept only — Qt only ever sees it already flattened to LaTeX.
     function collectDocument() {
-      return lines.map(function (line) {
-        if (line.type === "math") return { type: "math", content: line.mathField.latex() };
-        if (line.type === "matrix") return { type: "math", content: matrixLatex(line) };
-        // A program block degrades to readable \text{...}-labelled LaTeX
-        // — see programExportLatex()'s own comment for why (no real
-        // LaTeX program-block environment to target, same situation a
-        // graph's own export comment below describes).
-        if (line.type === "program") return { type: "math", content: programExportLatex(line) };
-        // A graph has no plotted-image equivalent in the exported LaTeX —
-        // that would need an actual plotting package (pgfplots or
-        // similar) driven from sampled data, well beyond this app's
-        // scope — so it degrades to just the defining equation, "y = "
-        // (or, for a 3D surface, "z = ") plus whatever was typed, as a
-        // normal display equation. line.graphMode is set by renderGraph()
-        // the same way the on-screen label is, so this follows whichever
-        // mode was last detected rather than assuming 2D.
-        if (line.type === "graph") {
-          return { type: "math", content: (line.graphMode === "3d" ? "z=" : "y=") + line.mathField.latex() };
-        }
-        if (line.type === "heading-1") return { type: "title", content: line.el.textContent };
-        if (line.type === "heading-2") return { type: "paragraph", content: line.el.textContent };
-        if (line.type === "heading-3") return { type: "subparagraph", content: line.el.textContent };
-        // A text-field line (TODO.md's text-fields item): plain prose
-        // passed straight through, with each embedded math region's own
-        // typed LaTeX (never its evaluated result, same convention the
-        // "math" case above already follows) wrapped as inline LaTeX
-        // math mode — Backend::blocksToLatex (src/backend.cpp) passes a
-        // "text" block's content straight into the .tex output
-        // unmodified, so "\(...\)" is what actually renders as math
-        // there, confirmed against that file before picking this
-        // wrapping rather than some notebook.html-only convention.
-        if (line.type === "text") {
-          var textParts = line.segments.map(function (seg) {
-            return seg.type === "math" ? "\\(" + seg.field.latex() + "\\)" : seg.el.textContent;
-          });
-          return { type: "text", content: textParts.join("") };
-        }
-        return { type: "text", content: line.el.textContent };
-      });
+      return lines.map(lineToDocEntry);
     }
   </script>
 </body>

@@ -8,7 +8,7 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-12-03. Physical units Phase 2, the text-field line
+Last updated: 2026-12-03 (multi-line copy). Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -62,7 +62,17 @@ typing `[...]` directly in an expression without naming it first, a
 separate gap from unit support. Also fixed 2026-12-03: `End`/`Home`
 only reached the edge of the cursor's current nested sub-block (a
 fraction, sqrt, exponent, ...) instead of the true end/start of the
-whole field — see `PROGRESS.md` for the full root-cause writeup.
+whole field — see `PROGRESS.md` for the full root-cause writeup. Also
+shipped 2026-12-03: multi-line selection (`Shift+ArrowUp`/`ArrowDown`,
+a visual highlight) and `Ctrl+C` copying the selected lines to the
+REAL OS clipboard as readable text — user-reported ("can't copy
+multiple items ... for debugging"), scoped via two clarifying
+questions to whole-line selection and copy-OUT-only (no paste-back-in
+into the document). Needed one small backend fix alongside the
+frontend work: `Main.qml`'s `WebEngineView` had no clipboard-write
+permission handler, so `navigator.clipboard.writeText()` hung forever
+inside the real app even though it worked in plain headless Chromium
+— fixed with an `onPermissionRequested` grant, see `PROGRESS.md`.
 See `PROGRESS.md` for all of the above in full.
 Nothing else is currently queued beyond the always-out-of-scope
 notes and the known rough edges below.
