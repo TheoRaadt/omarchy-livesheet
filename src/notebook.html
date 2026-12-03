@@ -7495,16 +7495,33 @@
         // collectDocument()'s own per-line-type serialization
         // (lineToDocEntry(), factored out below so both this and
         // collectDocument() share one dispatch instead of two) over
-        // just the selected range, joined with newlines, and writing
-        // that to the REAL OS clipboard via navigator.clipboard.writeText —
-        // this is copy-OUT only, per the feature's own scope: nothing
-        // here ever reads the clipboard or reconstructs lines back into
-        // the document. A single selected line (if ever reachable —
-        // see the Shift+ArrowUp/Down block above, which always extends
-        // by at least one line from the anchor on its very first press)
+        // just the selected range, joined with newlines — this is
+        // copy-OUT only, per the feature's own scope: nothing here ever
+        // reads the clipboard or reconstructs lines back into the
+        // document. A single selected line (if ever reachable — see the
+        // Shift+ArrowUp/Down block above, which always extends by at
+        // least one line from the anchor on its very first press)
         // deliberately does NOT hit this branch: native copy is fine
         // for 0-or-1-line selections, so execution just falls through
         // below exactly as if this whole feature didn't exist.
+        //
+        // The actual write goes through window.location.href =
+        // "livesheet:copy" (Main.qml's onNavigationRequested), NOT
+        // navigator.clipboard.writeText() — confirmed live (real wtype
+        // keypress, window genuinely OS-focused, checked with
+        // `hyprctl activewindow` and a `grim` screenshot) that writeText()
+        // resolves its Promise successfully inside this app's embedded
+        // QtWebEngine view but the write never reaches the real OS/
+        // Wayland clipboard; a control test copying from an ordinary
+        // desktop Chromium window in the same session round-tripped
+        // fine, so this is specific to QtWebEngine's web Clipboard API
+        // under this embedding, not a blanket environment limitation.
+        // Qt's own QClipboard (backend.setClipboardText(), reached via
+        // this navigation trick the same way exportLatex/exportPdf
+        // already reach their Backend methods) does not have this gap.
+        // __pendingClipboardText is a plain global, not a function
+        // argument, because the navigation and the runJavaScript
+        // round-trip that reads it back are async on the QML side.
         if ((e.key === "c" || e.key === "C") && lineSelectionCount() >= 2) {
           e.preventDefault(); e.stopImmediatePropagation();
           var selLo = Math.min(lineSelection.anchorIdx, lineSelection.focusIdx);
@@ -7512,7 +7529,8 @@
           var selClipText = lines.slice(selLo, selHi + 1).map(lineToDocEntry).map(function (entry) {
             return entry.content;
           }).join("\n");
-          navigator.clipboard.writeText(selClipText);
+          window.__pendingClipboardText = selClipText;
+          window.location.href = "livesheet:copy";
           return;
         }
       }

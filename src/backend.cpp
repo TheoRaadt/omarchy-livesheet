@@ -1,8 +1,10 @@
 #include "backend.h"
 
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,6 +13,12 @@
 
 // Used by Main.qml to pre-fill the export dialog's path field.
 QString Backend::homeDirectory() { return QDir::homePath(); }
+
+// See backend.h's own comment on why this goes through QClipboard rather
+// than the page calling navigator.clipboard.writeText() itself.
+void Backend::setClipboardText(const QString &text) {
+    QGuiApplication::clipboard()->setText(text);
+}
 
 // Reads the JSON array notebook.html's collectDocument() produced and
 // turns each {"type", "content"} object into a Block. Walks the lines in

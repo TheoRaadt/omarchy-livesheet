@@ -2907,3 +2907,80 @@ below was verified by building (`bin/build`), running the backend tests
       (previously held an unrelated `image/png`) — not just that the
       JS promise resolved. Killed the test instance afterward.
     - `bin/build`/`bin/test` clean (7/7) after both halves.
+
+- **2026-12-03 — Fixed the multi-line copy feature above: the OS
+  clipboard sometimes never actually received the copied text.**
+  User-reported, live: selecting `K:=5`/`u:=3`/`F:=K\cdot u` and
+  pressing `Ctrl+C` left the clipboard holding stale/garbled content
+  instead of those three lines.
+  - Root cause, confirmed by the `debugger` subagent (not what the bug
+    report's own framing guessed): the permission-grant fix shipped
+    earlier the same day made `navigator.clipboard.writeText()`
+    *resolve its Promise successfully* inside the embedded QtWebEngine
+    view, but the write itself does not reliably reach the real
+    OS/Wayland clipboard under this app's native-Wayland-window +
+    embedded-Chromium combination — confirmed via `wl-paste` showing
+    nothing (or stale content) right after an apparently-successful
+    write, via both a synthetic CDP keydown and a genuine physical
+    `wtype` keypress with the window verifiably OS-focused throughout.
+    A control test copying from an ordinary desktop Chromium window in
+    the same session round-tripped correctly, ruling out a blanket
+    Wayland-clipboard problem in this environment — it's specific to
+    QtWebEngine's web Clipboard API here. (This also explains why the
+    manager's own independent verification right after the permission-
+    grant fix appeared to succeed: that single check most likely won a
+    timing race that the user's real usage, and the debugger's more
+    thorough repeated testing, didn't — i.e. the old approach was
+    flaky, not reliably broken, which is worse than a clean failure
+    and exactly why a synchronous native call is the right fix rather
+    than trying to work around a racy async one.)
+  - Fix: routed the write through Qt's own `QClipboard` instead of the
+    web Clipboard API. New `Backend::setClipboardText(text)`
+    (`src/backend.h`/`.cpp`, `Q_INVOKABLE`, calls
+    `QGuiApplication::clipboard()->setText(text)`); `Main.qml` gained a
+    `"livesheet:copy"` case in `onNavigationRequested` mirroring the
+    existing `exportLatex`/`exportPdf` pattern
+    (`preview.runJavaScript("window.__pendingClipboardText || ''",
+    function(text){ backend.setClipboardText(text) })`); the Ctrl+C
+    override in `notebook.html` now does `window.__pendingClipboardText
+    = selClipText; window.location.href = "livesheet:copy";` instead of
+    calling `navigator.clipboard.writeText()` directly. The
+    `onPermissionRequested` grant from the earlier fix was kept
+    (harmless now, and a safety net against a hang if any future code
+    ever calls `navigator.clipboard.*` directly) rather than removed.
+  - Independently re-verified by the manager, deliberately with
+    genuine OS-level input rather than just CDP (since the bug was
+    specifically about whether a write reaches the real OS clipboard,
+    not just the page's own JS state): launched a fresh
+    `build/livesheet` instance, seeded the clipboard with a known
+    sentinel value, built two lines via CDP, then focused the window
+    for real (`wtype` Alt+Tab, confirmed via `hyprctl activewindow`
+    immediately before each keystroke) and sent genuine physical
+    `Shift+ArrowDown` and `Ctrl+C` via `wtype` — `wl-paste` afterward
+    showed exactly the two lines' content, not the sentinel. (First
+    attempt in this same session had a test-script bug of the
+    manager's own making — focused the top line and pressed
+    `Shift+ArrowUp`, which has nothing above it to extend into, so no
+    selection ever formed; corrected to `Shift+ArrowDown` and re-ran
+    before drawing any conclusion.) `bin/build`/`bin/test` clean (7/7).
+
+- **2026-12-03 — Investigated a second user report ("calculating with
+  variables declared outside of the matrix and then put in the
+  matrix" doesn't work) — not a bug.** The `debugger` subagent could
+  not reproduce any problem with the reachable version of this
+  scenario (`k:=100*kN/m`, a single-letter-named matrix `K:=[k,-k;-k,k]`
+  built via the real matrix widget with bare-reference cells) —
+  confirmed correct end-to-end, including the exact case the
+  2026-12-02 quantity-in-matrix-cells fix was meant to cover. Along
+  the way it discovered the user's actual input used a two-letter
+  name (`KA`), which **cannot be created at all** through the real
+  UI: `matchIdentifierAt()`/`parseDefinitionLHS()` are hard-limited,
+  project-wide, to a single Latin letter or single Greek command token
+  (already documented at their own definitions and in README.md) —
+  confirmed live that typing `KA:=` never triggers the matrix-entry
+  widget (`parseDefinitionLHS("KA:=")` returns `{name:"K", rest:"A:="}`,
+  so the `[` gate's `rest === ":="` check never fires). The user
+  confirmed this matches what they actually typed. This is a known,
+  pre-existing, project-wide limitation (single-letter names only),
+  not a quantity/matrix-specific bug — see the `TODO.md` entry queued
+  from this if the user wants multi-letter names supported.

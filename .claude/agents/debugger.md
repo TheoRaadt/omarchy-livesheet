@@ -209,3 +209,27 @@ not generic advice. Nothing here yet; this agent is new as of
   is actually degenerate (no nesting, single segment, etc.) for the
   mechanism being tested, and retry with a structurally richer case
   before ruling it out.
+
+- 2026-12-03: a manager's own "independently re-verified, works"
+  conclusion isn't necessarily load-bearing for a later session — the
+  manager verified `navigator.clipboard.writeText()` landing in the
+  real OS clipboard right after a `WebEngineView` permission-grant fix
+  (synthetic CDP Ctrl+C, checked via `wl-paste`, matched expected
+  text), and then the SAME scenario, reported broken by the real user
+  shortly after, turned out to genuinely be broken — the permission
+  grant made the JS Promise resolve but the write doesn't reliably
+  reach the real Wayland clipboard under this app's native-window +
+  embedded-Chromium combination (confirmed via both synthetic CDP and
+  genuine `wtype` keystrokes, with the window's OS focus checked via
+  `hyprctl activewindow` the whole time). Most likely explanation: a
+  timing race that one verification pass happened to win. Fixed by
+  routing through Qt's own synchronous `QClipboard`
+  (`Backend::setClipboardText()`) instead of the async web Clipboard
+  API — see `.claude/agent-memory/debugger/
+  qtwebengine-clipboard-write-silently-lost.md` for the full writeup.
+  Lesson for any future clipboard/permission-gated-Web-API work in
+  this app: a single verification pass succeeding is weaker evidence
+  than it looks when the underlying mechanism could be racy — prefer a
+  synchronous native bridge over an async web API reaching into Qt's
+  embedded view whenever one exists, rather than trusting a Promise's
+  resolution as proof the effect actually happened.

@@ -138,5 +138,34 @@ would be written — it was correct for every tested case (2 lines, 3
 lines, a mix of math/matrix/graph/program types, heading correctly
 excluded).
 
+**Update 2026-12-03 (debugger agent) — root cause fully resolved, via
+option 2 above, not option 1.** A user bug report (clipboard showing
+garbled/stale content, e.g. pasting old "K :=" / "u :=" / "$$" instead
+of the real selected lines) traced back to exactly the risk this memo
+already flagged: the `onPermissionRequested` grant (added after this
+memo was written) made `navigator.clipboard.writeText()`'s Promise
+resolve successfully, but the write still never reached the real OS/
+Wayland clipboard — confirmed directly with `wl-paste` showing nothing
+right after a "successful" write, reproduced with both a synthetic CDP
+keydown AND a genuine physical `wtype` keypress with the window
+verifiably OS-focused (`hyprctl activewindow` + a `grim` screenshot of
+the actual rendered content), while an ordinary desktop Chromium
+window's Ctrl+C in the same session round-tripped through `wl-paste`
+fine — so a resolved Promise from this API is not evidence a write
+landed, specifically under this app's native-Wayland-window +
+embedded-Chromium combination. Fixed by adding
+`Backend::setClipboardText()` (`QGuiApplication::clipboard()->setText()`)
+and routing notebook.html's Ctrl+C override through the same
+`window.location.href = "livesheet:..."` trick `exportLatex`/
+`exportPdf` already use, instead of calling
+`navigator.clipboard.writeText()` at all. Live-verified after the fix:
+`wl-paste` showed the exact correct joined text for both a 3-line and
+a 2-line selection. The `onPermissionRequested` grant itself was left
+in place (as a safety net for any future `navigator.clipboard.*`
+caller — an unanswered request hangs the Promise forever, which is
+worse than today's "resolves but silently doesn't land" gap) but its
+comment was corrected since it no longer describes this feature's own
+path.
+
 See also [[multi-line-ui-dispatcher-lesson]] for the `_line`-stamping
 gap as a generalizable pattern.

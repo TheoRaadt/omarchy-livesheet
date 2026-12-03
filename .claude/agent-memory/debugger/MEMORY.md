@@ -1,3 +1,4 @@
 - [mq-root-block width:100% trap](mq-root-block-width-trap.md) — why an appended result sibling wraps below a MathQuill field when the field's own container is display:block
 - [wtype e.code unusable](wtype-ecode-unusable.md) — wtype allocates incrementing scratch keycodes per keysym, so e.code is meaningless through it; use CDP Input.dispatchKeyEvent against the real app instead
 - [MathQuill End/Home parent-scoped](mathquill-end-home-parent-scoped.md) — plain End/Home only reach the cursor's immediate parent block, not the field's root; only visible when nested (fraction/sqrt/exponent); Ctrl-End/Home already target the true root
+- [QtWebEngine clipboard write silently lost](qtwebengine-clipboard-write-silently-lost.md) — navigator.clipboard.writeText() can resolve its Promise without the write ever reaching the real Wayland clipboard; route through Backend/QClipboard instead

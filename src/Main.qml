@@ -103,6 +103,18 @@ ApplicationWindow {
             } else if (target === "livesheet:quit") {
                 request.reject()
                 Qt.quit()
+            } else if (target === "livesheet:copy") {
+                // The multi-line-selection Ctrl+C override (notebook.html)
+                // stashes the text it wants copied on this global first,
+                // precisely so it's still there once this async
+                // runJavaScript round-trip gets to it. See backend.h's
+                // setClipboardText() comment for why this goes through
+                // Qt's own clipboard instead of the page calling
+                // navigator.clipboard.writeText() itself.
+                request.reject()
+                preview.runJavaScript("window.__pendingClipboardText || ''", function (text) {
+                    backend.setClipboardText(text)
+                })
             }
         }
 
@@ -113,15 +125,22 @@ ApplicationWindow {
                 preview.forceActiveFocus()
         }
 
-        // A regular browser tab auto-grants clipboard-write for a
-        // synchronous, user-gesture-triggered navigator.clipboard.writeText()
-        // call with no prompt; this embedded view doesn't, and with no
-        // handler at all to ever answer the permission request, the page's
-        // promise just hangs forever instead of resolving or rejecting (see
-        // the Ctrl+C-to-system-clipboard feature in notebook.html). The page
-        // is always our own bundled notebook.html, never third-party
-        // content, so there's no need to check the request's origin before
-        // granting.
+        // Kept even though nothing currently calls
+        // navigator.clipboard.* from the page (the Ctrl+C-to-system-
+        // clipboard feature in notebook.html goes through
+        // backend.setClipboardText() / Qt's own QClipboard instead — see
+        // that feature's own comment for why: a granted
+        // navigator.clipboard.writeText() call was found to resolve its
+        // Promise successfully inside this embedded view without the
+        // write ever reaching the real OS/Wayland clipboard). Without
+        // this handler at all, an unanswered permission request leaves
+        // the page's Promise hanging forever instead of resolving or
+        // rejecting, which is strictly worse than today's "resolves but
+        // doesn't actually land" gap — so this stays as a safety net for
+        // any future navigator.clipboard.* call, rather than removing it
+        // now that its one original caller is gone. The page is always
+        // our own bundled notebook.html, never third-party content, so
+        // there's no need to check the request's origin before granting.
         onPermissionRequested: function (permissionRequest) {
             if (permissionRequest.permissionType === WebEnginePermission.PermissionType.ClipboardReadWrite)
                 permissionRequest.grant()

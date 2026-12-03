@@ -8,7 +8,9 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-12-03 (multi-line copy). Physical units Phase 2, the text-field line
+Last updated: 2026-12-03 (multi-line copy, fixed for real this time —
+see below — plus a single-letter-name limitation newly noted in Known
+rough edges). Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -68,11 +70,22 @@ a visual highlight) and `Ctrl+C` copying the selected lines to the
 REAL OS clipboard as readable text — user-reported ("can't copy
 multiple items ... for debugging"), scoped via two clarifying
 questions to whole-line selection and copy-OUT-only (no paste-back-in
-into the document). Needed one small backend fix alongside the
-frontend work: `Main.qml`'s `WebEngineView` had no clipboard-write
-permission handler, so `navigator.clipboard.writeText()` hung forever
-inside the real app even though it worked in plain headless Chromium
-— fixed with an `onPermissionRequested` grant, see `PROGRESS.md`.
+into the document). Took two backend fixes, same day, to actually
+reach the real OS clipboard: an `onPermissionRequested` grant fixed
+`navigator.clipboard.writeText()` hanging forever in the real app
+(it worked in headless Chromium, but QtWebEngine has no default
+clipboard-write grant the way a browser tab does) — but that only
+made the Promise resolve, not the write actually land, which a user
+hit live. Re-routed through Qt's own `QClipboard`
+(`Backend::setClipboardText()`, reached the same `"livesheet:..."`
+fake-navigation way `exportLatex`/`exportPdf` already are) instead of
+the web Clipboard API — independently re-verified by the manager with
+genuine physical keystrokes (`wtype`), not just synthetic/CDP ones,
+since the bug was specifically about whether a write reaches the real
+OS clipboard. See `PROGRESS.md` for the full writeup, including why
+the earlier permission-only fix *looked* like it worked in the
+manager's own first verification pass (most likely a timing race, not
+a real pass).
 See `PROGRESS.md` for all of the above in full.
 Nothing else is currently queued beyond the always-out-of-scope
 notes and the known rough edges below.
@@ -219,4 +232,17 @@ notes and the known rough edges below.
 - A structure that's been typed into at all still can't be one-shot
   deleted via Backspace — intentional safety scope (see `PROGRESS.md`),
   not a gap.
+- **Variable/function/matrix names are limited to a single Latin
+  letter or single Greek command token, project-wide** —
+  `matchIdentifierAt()`/`parseDefinitionLHS()` in `src/notebook.html`.
+  A user hit this 2026-12-03 expecting a two-letter name (`KA`) to
+  work for a named matrix; it silently never becomes a real matrix at
+  all (`parseDefinitionLHS("KA:=")` parses it as name `K` with leftover
+  text `A:=`) — see `PROGRESS.md`'s same-day entry. Pre-existing,
+  long-standing, deliberate scope (README.md already documents
+  single-letter names for function definitions) — not queued as work
+  unless/until the user decides they want multi-letter names
+  supported, which would be a real grammar change across the whole
+  evaluator (identifier matching, definition parsing, the `[`
+  matrix-trigger gate, autocomplete, probably more), not a quick fix.
 
