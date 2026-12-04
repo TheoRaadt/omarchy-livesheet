@@ -1145,3 +1145,12 @@ the ones below already were.
      itself — worth remembering as a reusable split (verify the JS
      logic independently of the one call that's actually blocked)
      whenever a QtWebEngine permission-gated Web API is in play.
+- **2026-12-04** — Building the inline matrix literal, hit two gaps
+  invisible to a bare-MathQuill empirical check: this app's own `;`→
+  `\ldots` shortcut collides with a new grammar that wants `;` as a
+  literal separator, and `cursorInsideBracketLiteral()`'s
+  `__controller`-reaching trick was needed because MathQuill auto-pairs
+  `[`/`]` immediately, so a string balance count can't tell "cursor
+  inside" from "cursor after." Both now in `livesheet-extend-evaluator`
+  (its own two new sections) — read those before extending the
+  evaluator's grammar again, not just this bullet.

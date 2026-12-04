@@ -136,6 +136,57 @@ same function and check whether its correctness requirement actually
 matches the one you're adding — don't assume "this is the only place
 that calls it" or "every caller wants the same thing."
 
+## A new grammar's chosen separator character may already be claimed by an existing keyboard shortcut
+
+Checking what MathQuill *emits* for a character (via a bare throwaway
+`MQ.MathField`) only tells you what the character becomes once it
+reaches MathQuill — it says nothing about whether this app's own
+document-level keydown listener or `insertChar()` already intercepts
+that character *before* MathQuill ever sees it. Building the inline
+matrix literal (`[1,2;3,4]`), the manager's own empirical MathQuill
+check (confirmed `;` stays literal inside `\left[...\right]`) looked
+complete, but this app's pre-existing range-operator shortcut
+(`insertChar()`'s `ch === ";"` branch) unconditionally converts every
+typed `;` in a math field into `\ldots` — a collision invisible to a
+bare-MathQuill check, which has none of this app's own keydown
+overrides wired up. The result: the feature would have been
+**completely untypeable via a real keystroke** past one row, despite
+every Node-level logic test passing. Fix pattern: make the
+interception context-sensitive (here, a new `cursorInsideBracketLiteral()`
+check gates which behavior fires) rather than assuming a "new syntax,
+new character" design is automatically free of collisions — grep
+`insertChar()` and the document-level keydown listener for your new
+grammar's chosen trigger character(s) *before* finalizing a design
+around it, the same way you'd check `evaluateLatex()`'s own leading-
+token priority per the "before wiring a keyboard shortcut" lesson in
+`livesheet-add-ui-feature`. This is the mirror-image gap: that lesson
+is about a *shortcut* colliding with the *evaluator*; this one is
+about a *new grammar rule* colliding with an existing *shortcut*.
+
+## Detecting "cursor is inside block X" when the public MathField API can't
+
+MathQuill auto-pairs a typed opening bracket with its closer
+immediately (`[` → `\left[\right]` the instant you type it, cursor
+sitting between them) — so a whole-`latex()`-string character-balance
+count is USELESS for telling "the cursor is currently inside the
+brackets" apart from "the cursor is before or after an already-closed,
+empty pair": both look identical to a balance count, since the string
+is already balanced the moment the pair exists at all. When you
+genuinely need cursor-position-aware context (not just "does this
+string contain a bracket somewhere"), the only reliable way found so
+far is reaching into MathQuill's internal `__controller` — e.g.
+`mathField.__controller.cursor.parent`, then walking `.parent` checking
+`.ctrlSeq` for the block you're looking for (`"\\left["` for a bracket
+literal). This is the one place in `notebook.html` that uses
+`__controller` rather than the public API the rest of the file
+exclusively uses — confirmed empirically (true right after typing the
+opening bracket, false once the cursor exits, false for an unrelated
+block type, true at any nesting depth) before relying on it, the same
+"verify against the actual bundled build" standard every other
+MathQuill-emission claim in this file already follows. Reach for this
+only when the public API genuinely has no equivalent query (it
+doesn't, for "what block is the cursor in") — not as a first resort.
+
 ## Testing a new grammar rule against definition-scanning functions
 
 If you're testing whether a line correctly registers itself as

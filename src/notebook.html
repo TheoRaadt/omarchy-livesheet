@@ -626,6 +626,7 @@
         <tr><td><code>Backspace</code></td><td>Removes an empty trailing cell; empties a 1×1 matrix back to a plain line</td></tr>
         <tr><td><code>Enter</code></td><td>Finish the matrix, start a new line below it</td></tr>
         <tr><td><code>A:[</code></td><td>Names the matrix (only right after <code>A:=</code> with nothing else typed) — makes it a real value</td></tr>
+        <tr><td><code>[1,2;3,4]</code> (mid-expression)</td><td>Inline matrix literal — a real value with no name needed; rows separated by <code>;</code>, cells by <code>,</code>, each cell its own expression</td></tr>
         <tr><td><code>2*A</code> / <code>A*2</code> / <code>A/2</code></td><td>Scalar multiplication/division, elementwise</td></tr>
         <tr><td><code>A*B</code></td><td>Real matrix multiplication (columns of the left must match rows of the right)</td></tr>
         <tr><td><code>A+B</code> / <code>A-B</code></td><td>Elementwise addition/subtraction (both matrices must have identical dimensions)</td></tr>
@@ -1193,22 +1194,50 @@
     }
     // Splits a captured subscript's raw text (e.g. "2,3" from a typed
     // "M_{2,3}") on its top-level comma, for M_{i,j}/row()/col() below —
-    // tracking (){} depth so a nested comma (inside a function call or a
-    // \frac within an index expression) doesn't split the text early.
-    // Plain character counting of "(){}", rather than recognizing
-    // \left(/\right) as atomic tokens, is enough to keep depth balanced
-    // through them too, since each still contains the literal "(" or ")"
-    // character it's counting — the same reasoning captureRawArg() above
-    // relies on for its own depth tracking. Returns a single untrimmed
-    // entry when there's no top-level comma at all (the M_i / row(M,i)
-    // single-index case).
+    // tracking (){}[] depth so a nested comma (inside a function call, a
+    // \frac within an index expression, or — for this function's other
+    // caller, the inline-matrix-literal cell splitter below — a nested
+    // bracket-literal cell) doesn't split the text early. Plain character
+    // counting of "(){}[]", rather than recognizing \left(/\right)/
+    // \left[/\right] as atomic tokens, is enough to keep depth balanced
+    // through them too, since each still contains the literal "(", ")",
+    // "[", or "]" character it's counting — the same reasoning
+    // captureRawArg() above relies on for its own depth tracking.
+    // Tracking "[]" here is never reachable from this function's
+    // original M_{i,j}/row()/col() use (an index expression never
+    // contains a bracket literal in practice), so it's purely additive
+    // for that caller — it only matters for the inline-matrix-literal
+    // cell-splitting use below. Returns a single untrimmed entry when
+    // there's no top-level comma at all (the M_i / row(M,i) single-index
+    // case).
     function splitTopLevelComma(text) {
       var parts = [], depth = 0, start = 0;
       for (var k = 0; k < text.length; k++) {
         var c = text[k];
-        if (c === "{" || c === "(") depth++;
-        else if (c === "}" || c === ")") depth--;
+        if (c === "{" || c === "(" || c === "[") depth++;
+        else if (c === "}" || c === ")" || c === "]") depth--;
         else if (c === "," && depth === 0) { parts.push(text.slice(start, k)); start = k + 1; }
+      }
+      parts.push(text.slice(start));
+      return parts;
+    }
+    // Same idea as splitTopLevelComma() above, just splitting on ";"
+    // instead of "," — used by the inline-matrix-literal grammar case in
+    // evaluateLatex() below to split a "[...]" literal's body into rows
+    // (";"-separated), before each row is itself split into cells via
+    // splitTopLevelComma(). Same (){}[]-depth-tracking idiom, same
+    // untrimmed-single-entry-when-no-separator return convention — the
+    // "[]" tracking is what lets a nested bracket literal's OWN internal
+    // ";" (matrix-of-matrices) pass through this outer split untouched,
+    // rather than being mistaken for one of the outer literal's own row
+    // separators.
+    function splitTopLevelSemicolon(text) {
+      var parts = [], depth = 0, start = 0;
+      for (var k = 0; k < text.length; k++) {
+        var c = text[k];
+        if (c === "{" || c === "(" || c === "[") depth++;
+        else if (c === "}" || c === ")" || c === "]") depth--;
+        else if (c === ";" && depth === 0) { parts.push(text.slice(start, k)); start = k + 1; }
       }
       parts.push(text.slice(start));
       return parts;
@@ -2681,6 +2710,37 @@
         }
         return src.slice(start, pos);
       }
+      // Captures an inline matrix literal's raw body (e.g. the
+      // "k,-k;-k,k" in "[k,-k;-k,k]") once its opening "\left[" or "["
+      // has already been consumed by the parseAtom() case below. Tracks
+      // "["/"\left[" (depth++) against "]"/"\right]" (depth--) so a
+      // nested matrix literal (matrix-of-matrices) doesn't end the
+      // capture early. Checks the 7-character "\right]" token
+      // explicitly rather than counting bare "]" characters alone —
+      // char-counting alone would stop at the "]" INSIDE a "\right]"
+      // token and leave "\right"'s other 6 characters as trailing
+      // garbage in the captured body. Leaves `pos` just past whichever
+      // closing token matched; throws if the closing bracket is never
+      // found.
+      function captureMatrixLiteralBody() {
+        var start = pos, depth = 1;
+        while (pos < src.length) {
+          if (src.startsWith("\\right]", pos)) {
+            depth--; pos += 7;
+            if (depth === 0) return src.slice(start, pos - 7);
+            continue;
+          }
+          if (src[pos] === "]") {
+            depth--; pos++;
+            if (depth === 0) return src.slice(start, pos - 1);
+            continue;
+          }
+          if (src.startsWith("\\left[", pos)) { depth++; pos += 6; continue; }
+          if (src[pos] === "[") { depth++; pos++; continue; }
+          pos++;
+        }
+        throw new Error("matrix literal: missing closing ]");
+      }
       // "solve" has two call shapes, told apart by what its second
       // argument turns out to be once evaluated (see the design note in
       // TODO.md/PROGRESS.md for why this is the chosen syntax):
@@ -2905,6 +2965,42 @@
           var v = parseExpr();
           eat(")");
           return v;
+        }
+        // Inline/unnamed matrix literal (e.g. "2*[k,-k;-k,k]") — see
+        // TODO.md's design note. MathQuill's own default bracket
+        // auto-sizing is what a typed "[" produces everywhere EXCEPT
+        // immediately after a fresh "name:=" (the one case the global
+        // keydown listener intercepts to open the dedicated matrix-grid
+        // widget instead) — confirmed empirically that this reads back
+        // as "\left[...\right]" (or bare "[...]"), with "," and ";"
+        // staying as literal characters inside, the same convention the
+        // matrix-grid widget's own UI already uses for new cells/rows.
+        if (eat("\\left[") || eat("[")) {
+          var body = captureMatrixLiteralBody();
+          // An empty "[]"/"\left[\right]" has an empty body — check this
+          // BEFORE splitting/evaluating cells, since splitTopLevelSemicolon/
+          // Comma's "single untrimmed entry when there's no separator"
+          // convention would otherwise hand the empty string to evalSub(),
+          // which throws its own unrelated-looking "unexpected token"
+          // parse error instead of this clearer, purpose-built one.
+          if (body.trim() === "") {
+            throw new Error("matrix literal: at least one row and column is required");
+          }
+          var rowTexts = splitTopLevelSemicolon(body);
+          var rows = [];
+          for (var mri = 0; mri < rowTexts.length; mri++) {
+            var cellTexts = splitTopLevelComma(rowTexts[mri]);
+            var row = [];
+            for (var mci = 0; mci < cellTexts.length; mci++) row.push(evalSub(cellTexts[mci]));
+            rows.push(row);
+          }
+          var literalCols = rows[0].length;
+          for (var mri2 = 1; mri2 < rows.length; mri2++) {
+            if (rows[mri2].length !== literalCols) {
+              throw new Error("matrix literal: every row must have the same number of entries");
+            }
+          }
+          return makeMatrix(rows);
         }
         var m = /^[0-9]+(\.[0-9]+)?/.exec(src.slice(pos));
         if (m) { pos += m[0].length; return parseFloat(m[0]); }
@@ -5257,6 +5353,34 @@
     // replaying a pending line's buffered text once it's decided to become
     // a math line (convertToMath). A handful of characters get special
     // treatment instead of being typed literally — see each branch.
+    // Walks up from the cursor's immediate parent looking for an
+    // enclosing "\left[" bracket-literal block, returning true if the
+    // cursor is currently inside one (at any nesting depth). Reaches
+    // into MathQuill's internal `__controller`/cursor/ctrlSeq structure
+    // — the one place in this file that does, rather than going through
+    // the public MathField API this file otherwise exclusively uses —
+    // because there's no public-API way to ask "what block is the
+    // cursor inside"; justified here the same way every other MathQuill-
+    // emission claim in this file is, by checking this exact bundled
+    // mathquill.min.js empirically (confirmed live: true right after
+    // typing "[", false once the cursor moves out via moveToRightEnd(),
+    // false for a field that never had a bracket, true for the INNER
+    // bracket of a nested "[[", and false for a plain "(" — never
+    // false-positives on parens). A whole-latex()-string "["/"]"
+    // char-count was tried first and rejected: MathQuill auto-pairs a
+    // typed "[" with "]" immediately (producing a balanced
+    // "\left[\right]" with the cursor sitting between them), so the
+    // whole string is already balanced the instant you're inside the
+    // brackets — only cursor-position-aware detection like this one
+    // can tell "inside" apart from "before" or "after" the pair.
+    function cursorInsideBracketLiteral(mathField) {
+      var n = mathField.__controller.cursor.parent;
+      while (n) {
+        if (n.ctrlSeq === "\\left[") return true;
+        n = n.parent;
+      }
+      return false;
+    }
     function insertChar(line, ch) {
       var mathField = line.mathField;
       if (ch === ":") mathField.typedText(":=");
@@ -5266,7 +5390,22 @@
       // rather than typing ".." literally — MathQuill treats two typed "."
       // right after a digit as "just one decimal point, thanks" and drops
       // the second one, which would silently break "0..10" into "0.10".
-      else if (ch === ";") mathField.cmd("\\ldots");
+      //
+      // EXCEPT inside an inline matrix literal ("[k,-k;-k,k]" — TODO.md's
+      // "unnamed/inline matrix literal" item): there, ";" has to stay a
+      // LITERAL semicolon (the row separator evaluateLatex()'s new
+      // parseAtom() case splits on), not the range marker. Found live,
+      // not in the TODO's own design: this app's ";"->\ldots shortcut
+      // unconditionally intercepts every typed ";" in a math field, so
+      // without this check the matrix-literal feature would be
+      // completely untypeable via a real keystroke for any matrix past
+      // one row (the TODO's own empirical MathQuill-emission check used
+      // a throwaway MathField with none of this app's own keydown
+      // overrides wired up, so it never saw this collision).
+      else if (ch === ";") {
+        if (cursorInsideBracketLiteral(mathField)) mathField.typedText(";");
+        else mathField.cmd("\\ldots");
+      }
       // Mathcad's own bare (unmodified) shortcuts for the summation/
       // product operators that work over a range variable — "$" is
       // Shift+4, "#" is Shift+3 on a US keyboard, same as Mathcad.

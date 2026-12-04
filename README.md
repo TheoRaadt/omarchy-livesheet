@@ -246,9 +246,18 @@ a **named matrix** is a real value later lines can use:
 - A result that's itself a matrix (`A^T`, `solve(A,b)`, `row(A,i)`, ...)
   displays as a real typeset matrix next to the `=`, not a flat list
 
-None of this applies to an unnamed matrix (the original bare `[` on a
-pending line, with no `name:=` in front) — that's still just a typeset
-widget, not a value.
+None of this applies to the bare `[` on a fresh pending line with no
+`name:=` in front — that's still just a typeset widget, not a value
+(the one `[` context that opens the matrix-grid editor above).
+
+Typed anywhere else — mid-expression, like `2*[k,-k;-k,k]=` — `[...]`
+is a real **inline matrix literal**: rows separated by `;`, cells by
+`,` (the same separators the grid widget itself uses for new rows/
+cells), each cell its own full expression. It's a real value the
+moment it's typed, usable with everything above (`2*[1,2;3,4]+A`,
+`det([1,2;3,4])`, ...) without ever naming it first. Indexing directly
+off a literal (`[1,2;3,4]_{1,1}`) isn't supported — name it first if
+you need that.
 
 `@` at the start of a line (Mathcad's own bare shortcut for inserting an
 X-Y plot) starts a **graph** instead of a math field:

@@ -3091,3 +3091,79 @@ below was verified by building (`bin/build`), running the backend tests
   queued `TODO.md` items are independently scoped and demonstrably
   touch disjoint regions of the same file — not a general license to
   always run subagents in parallel on a shared file.
+
+- **2026-12-04 — Shipped the inline/unnamed matrix literal**
+  (`2*[k,-k;-k,k]=`), closing `TODO.md`'s last genuinely-open item. The
+  manager's own empirical check before delegating (a throwaway
+  `MQ.MathField`) found MathQuill already auto-sizes a typed `[` into
+  `\left[...\right]` the same way `(` becomes `\left(...\right)`, with
+  `,`/`;` staying literal inside — so **no new LaTeX-matrix-environment
+  grammar was needed at all**, just a new `parseAtom()` case in
+  `evaluateLatex()` (the main numeric parser — `parseLatexToTree()`,
+  the separate matrix-less symbolic-calculus parser, is untouched).
+  - `splitTopLevelSemicolon()` (new, mirrors the existing
+    `splitTopLevelComma()`) splits a literal's body into rows on
+    top-level `;`; each row is then split into cells on top-level `,`
+    via the existing `splitTopLevelComma()`. A new `captureMatrixLiteralBody()`
+    helper finds the matching close, checking the 7-character
+    `\right]` token explicitly rather than counting bare `]`
+    characters alone (which would leave `\right`'s other six
+    characters as trailing garbage in the captured text). Each cell is
+    evaluated via `evalSub()` — the same per-cell evaluation call a
+    *named* matrix line's own cells already go through, so a
+    unit-bearing cell (e.g. `5kg`) flows through unchanged.
+  - **Two real gaps found live by `frontend`, beyond the manager's own
+    design** (the manager's empirical check used a bare throwaway
+    `MathField` with none of this app's own keydown overrides wired
+    up, so neither was visible until the feature was typed through the
+    real app):
+    1. This app's pre-existing `;`→`\ldots` (range-operator) shortcut
+       unconditionally intercepts every typed `;` in a math field —
+       without a fix, a matrix literal past one row would have been
+       **completely untypeable via a real keystroke**. Fixed with a
+       new `cursorInsideBracketLiteral(mathField)` helper that walks
+       `mathField.__controller.cursor.parent` looking for an enclosing
+       `ctrlSeq === "\\left["` node — the one place in this file that
+       reaches into MathQuill's internal `__controller` rather than
+       its public API, justified because MathQuill auto-pairs a typed
+       `[` with `]` immediately, so a whole-`latex()`-string
+       bracket-balance count can't distinguish "cursor inside the
+       brackets" from "cursor after them" the way it can for most
+       other shortcuts in this file. `insertChar()`'s `;` branch now
+       checks this and types a literal `;` when true, `\ldots`
+       otherwise. Independently re-verified by the manager (direct
+       calls to the new helper: `true` right after typing `[`, `false`
+       after exiting, `false` for a plain `(`/never-bracketed field).
+    2. `splitTopLevelComma()`/`splitTopLevelSemicolon()` originally
+       only tracked `(){}` depth, so a nested matrix literal
+       (matrix-of-matrices, e.g. `[[1,2;3,4]]`) got mis-split at the
+       outer level before recursion ever got a chance — caught by the
+       subagent's own Node-level test, not a required case. Fixed by
+       extending both splitters to also track `[]` depth — purely
+       additive for `splitTopLevelComma()`'s other, pre-existing
+       caller (`M_{i,j}`/`row()`/`col()` subscript splitting), which
+       never has an unbalanced bracket in its input anyway. Nested
+       literals otherwise need no special handling at all — each
+       cell's text is independently re-parsed as a full expression, so
+       nesting recurses through the same new `parseAtom()` case on its
+       own. Independently re-verified by the manager: `[[1,2;3,4]]`
+       evaluates to a 1×1 matrix whose one cell is itself a matrix.
+  - Independently re-verified by the manager (fresh browser tab, real
+    keystrokes via `insertChar()`/dispatched `keydown` events, not
+    hand-built LaTeX strings): `k:=5` then `2*[k,-k;-k,k]=` →
+    `[[10,-10],[-10,10]]`, confirmed the real typed `;` stayed literal
+    (not `\ldots`) in the field's own LaTeX; `[10,20;30,40]+B` against
+    a real named matrix built through the actual grid-widget path →
+    `[[11,22],[33,44]]`; `det([1,2;3,4])` → `-2`; a ragged row
+    (`[1,2;3]`) and an empty `[]` each throw the new, clear errors;
+    the regression that mattered most — `B:[` right after `B:=` with
+    nothing else typed still opens the real matrix-grid widget,
+    completely unaffected (this needed two attempts: the manager's
+    first attempt called `insertChar()` directly, which bypasses the
+    document-level keydown listener that actually implements the
+    widget-trigger check, and the second accidentally used `A` as the
+    test matrix name, which collided with the pre-existing `A` =
+    ampere unit constant — both the manager's own test-construction
+    mistakes, not real regressions, resolved by dispatching a genuine
+    `keydown` event and renaming the test matrix). `bin/build`/
+    `bin/test` clean (7/7) throughout.
