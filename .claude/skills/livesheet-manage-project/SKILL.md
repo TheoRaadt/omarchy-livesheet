@@ -71,6 +71,26 @@ question into exactly one of these:
    almost moot either way; otherwise ask whichever fork's answer most
    changes what the other question even means.
 
+**Two fully-scoped, independent `TODO.md` items can be delegated to
+two `frontend` agents running concurrently — but only when you've
+confirmed they touch disjoint regions of the file, and you say so in
+both briefs.** Did this 2026-12-04 for subscript-based compound names
+(evaluator/parsing grammar, `parseDefinitionLHS()`/`parseAtom()`) and
+`PageUp`/`PageDown` (the document-level keydown listener) — both land
+in `src/notebook.html`, but in parts of the file thousands of lines
+apart with no shared functions. Both briefs explicitly named the other
+agent's concurrent work and its rough location, and instructed: re-read
+the file fresh immediately before editing (never assume a stale
+description of its state), use targeted `Edit` calls rather than a
+full-file rewrite, and leave any unfamiliar changes alone rather than
+reverting them as unexpected. Both finished cleanly with zero conflict.
+This is NOT a general license to parallelize delegations by default —
+it only works because the scoping pass (the manager's own job, done
+*before* delegating either one) had already established the two
+features don't share any code path. Don't assume it generalizes to two
+items that both plausibly touch the same function or grammar area;
+serialize those instead.
+
 For an unusually large feature (bigger than anything built so far),
 consider also splitting the actual delegation into phases once scope
 is settled — build the core architecture end-to-end against a small,

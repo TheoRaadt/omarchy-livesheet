@@ -597,6 +597,7 @@
       <h3>Math fields</h3>
       <table>
         <tr><td><code>:</code></td><td>Define a variable (<code>a:2</code> → <code>a:=2</code>) or a function (<code>f(x):x^2</code>)</td></tr>
+        <tr><td><code>name_sub</code></td><td>Compound name via subscript (<code>K_A</code>, <code>F_1</code>) — names are otherwise a single letter; the subscript itself must be a single letter or a plain integer</td></tr>
         <tr><td><code>;</code></td><td>Range variable in place of a value (<code>i:0;5</code> → <code>i:=0…5</code>; <code>i:0,2;10</code> steps by 2)</td></tr>
         <tr><td><code>$</code> / <code>#</code></td><td>Σ / Π over the next term, using whatever range variable it contains</td></tr>
         <tr><td><code>/</code></td><td>Fraction (Tab/Shift+Tab between numerator and denominator)</td></tr>
@@ -726,6 +727,7 @@
         <tr><td><code>Esc</code></td><td>Close this help overlay</td></tr>
         <tr><td><code>Shift+↓</code> / <code>Shift+↑</code></td><td>Select a run of whole lines</td></tr>
         <tr><td><code>Ctrl+C</code> (2+ lines selected)</td><td>Copy the selection to the system clipboard as text — for pasting elsewhere (a bug report, a chat), not back into the notebook</td></tr>
+        <tr><td><code>PageDown</code> / <code>PageUp</code></td><td>Scroll about one screenful and refocus whichever line lands near the top</td></tr>
       </table>
     </div>
   </div>
@@ -1627,6 +1629,65 @@
         if (str.startsWith(GREEK_COMMANDS[i], pos)) return GREEK_COMMANDS[i];
       }
       if (pos < str.length && /[a-zA-Z]/.test(str[pos])) return str[pos];
+      return null;
+    }
+
+    // Multi-letter name via subscript (TODO.md's "K_A" item): recognizes
+    // the SUBSCRIPT half of a compound name like "K_A"/"F_1"/"v_\beta" —
+    // used both by parseDefinitionLHS() (a definition's own LHS) and by
+    // evaluateLatex()'s parseAtom (a USE of a compound name), which is why
+    // this takes a plain (str, pos) pair rather than closing over either
+    // one's own cursor state. `str[pos]` must be the literal "_"; returns
+    // null immediately if it isn't (so callers can call this
+    // unconditionally without their own "is there a _ here" pre-check).
+    //
+    // Confirmed empirically (throwaway MathField, jquery+mathquill.min.js
+    // harness, typing "K_A"/"F_1"/"F_12"/"v_" then cmd("\\beta") the way a
+    // real user would) that MathQuill's .latex() gives a BARE, unbraced
+    // single character for a one-character subscript ("K_A", "F_1" — same
+    // "single character skips braces" rule parsePow()'s ^T and the
+    // existing M_{i,j} indexing comment above already document) and a
+    // braced "{...}" group for anything longer (a multi-digit number
+    // "F_{12}", or a Greek command "v_{\beta}" — braced even though it's
+    // "one token", because its TEXT is more than one character). Both
+    // shapes are handled the same way below: extract the raw subscript
+    // text either way, then validate its CONTENT.
+    //
+    // Per the feature's spec, a compound name's own subscript is
+    // narrower than an INDEX's subscript (M_{i,j}'s own index grammar,
+    // just below in parseAtom, stays exactly as broad as it's always
+    // been — arbitrary expressions, comma pairs included): only ONE
+    // matchIdentifierAt() token (a single Latin letter or one Greek
+    // command — "K_A", "K_\beta") or a plain non-negative integer
+    // literal ("F_1", "F_12") counts. A nested subscript ("K_{A_1}"), a
+    // multi-letter word ("K_max" — which MathQuill itself actually
+    // auto-recognizes as "K_{\max}", the native max-function command,
+    // confirmed in the same harness), or anything else simply doesn't
+    // match this grammar at all — returns null exactly as if there were
+    // no subscript there, leaving the caller to fall through to whatever
+    // already happens today (parseAtom's existing M_{i,j}/M_i indexing
+    // error for an unregistered name, unchanged).
+    function matchCompoundSubscriptAt(str, pos) {
+      if (str[pos] !== "_") return null;
+      var i = pos + 1, raw, end;
+      if (str[i] === "{") {
+        var depth = 1, j = i + 1;
+        while (depth > 0) {
+          if (j >= str.length) return null;
+          if (str[j] === "{") depth++;
+          else if (str[j] === "}") depth--;
+          j++;
+        }
+        raw = str.slice(i + 1, j - 1);
+        end = j;
+      } else {
+        if (i >= str.length) return null;
+        raw = str[i];
+        end = i + 1;
+      }
+      var idTok = matchIdentifierAt(raw, 0);
+      if (idTok !== null && idTok.length === raw.length) return { text: raw, end: end };
+      if (/^[0-9]+$/.test(raw)) return { text: raw, end: end };
       return null;
     }
 
@@ -3258,6 +3319,44 @@
         var ident = matchIdentifierAt(src, pos);
         if (ident !== null) {
           pos += ident.length;
+          // Multi-letter name via subscript (TODO.md's "K_A" item): if
+          // ident+"_"+subscript is already a REGISTERED compound name in
+          // vars/funcs, resolve it as that one flat identifier — same
+          // namespace a single-letter name already uses, no hierarchical
+          // relationship to the bare base letter — instead of falling
+          // into the M_{i,j}/M_i indexing logic just below. Checked here,
+          // BEFORE the function-call check right after this, so a
+          // compound FUNCTION name ("f_1(x)") is recognized too, not
+          // just a compound variable.
+          //
+          // matchCompoundSubscriptAt() only recognizes a subscript shaped
+          // like parseDefinitionLHS()'s own narrower compound-name
+          // grammar (a single matchIdentifierAt() token, or a plain
+          // non-negative integer — never a comma pair, a nested
+          // subscript, or an arbitrary expression) — but that alone
+          // isn't what gates this: resolution additionally requires the
+          // combined name to already be a REGISTERED key, so this is a
+          // zero-regression addition. Nothing before this feature ever
+          // produced a vars/funcs entry keyed on a compound string, so
+          // for every pre-existing document (where no such name was ever
+          // defined) this check always comes back false and falls
+          // straight through to the exact M_{i,j}/M_i indexing behavior
+          // below, completely unchanged — including for an index that
+          // DOES happen to look like a bare identifier or integer (a
+          // single-variable index "M_i", a literal-index "M_2"): those
+          // only ever get reinterpreted as a compound name if a
+          // same-shaped compound name was actually defined somewhere,
+          // which is the documented, intentional resolution order this
+          // feature's spec calls for — compound-name registration wins
+          // when both could apply.
+          var compoundSub = matchCompoundSubscriptAt(src, pos);
+          if (compoundSub !== null) {
+            var compoundIdent = ident + "_" + compoundSub.text;
+            if ((funcs && (compoundIdent in funcs)) || (compoundIdent in vars)) {
+              ident = compoundIdent;
+              pos = compoundSub.end;
+            }
+          }
           // An identifier immediately followed by an opening paren is a
           // function call only if it's a known function name — otherwise
           // (e.g. "2x(3+1)") it falls through to the plain-variable case
@@ -3462,9 +3561,34 @@
     // Greek identifiers existed. Returns null (so the caller just skips
     // the line, same as a regex that fails to match) for anything that
     // doesn't start with a recognizable identifier token at all.
+    //
+    // Multi-letter name via subscript (TODO.md's "K_A" item, added
+    // 2026-12-04): after the base identifier token, also optionally
+    // consumes a trailing "_" + subscript (matchCompoundSubscriptAt()
+    // above — a single identifier token or a plain integer, e.g. "_A" or
+    // "_1", bare or "{...}"-braced per MathQuill's own single-character-
+    // skips-braces rule) and folds it into `name` as one combined string
+    // key ("K_A", "F_1", "v_\beta") — a flat, independent identifier in
+    // the same vars/funcs namespace a single-letter name already uses,
+    // with no hierarchical relationship to the base letter alone ("K"
+    // and "K_A" are as unrelated as "K" and "x"). This is the ONLY place
+    // this feature's grammar needed to change at a definition site —
+    // every one of this function's own callers already treats `name` as
+    // an opaque string key and `rest` as "whatever's left to parse",
+    // so folding the subscript in here (rather than changing each
+    // caller) is a zero-call-site-change, zero-regression addition:
+    // nothing before this feature ever produced a registry entry keyed
+    // on a compound string, so every pre-existing single-letter-name
+    // document is completely unaffected. A subscript that doesn't match
+    // this narrower grammar (a nested subscript, a multi-letter word,
+    // anything combinatoric) just isn't consumed here at all — `name`
+    // stays the bare base letter and `rest` keeps the untouched "_..."
+    // for whatever happened with it before this feature existed.
     function parseDefinitionLHS(latex) {
       var name = matchIdentifierAt(latex, 0);
       if (name === null) return null;
+      var sub = matchCompoundSubscriptAt(latex, name.length);
+      if (sub !== null) return { name: name + "_" + sub.text, rest: latex.slice(sub.end) };
       return { name: name, rest: latex.slice(name.length) };
     }
     // Finds the index of the LAST top-level "=" in `s` — depth 0, i.e.
@@ -7469,6 +7593,63 @@
           renderLineSelection();
           return;
         }
+      }
+
+      // --- PageUp / PageDown: scroll ~one screenful, refocus nearest line
+      // TODO.md's "PageUp/PageDown don't do anything useful" item
+      // (manager design pass 2026-12-04). There is no custom scroll
+      // container anywhere in this file — #notebook and html/body all
+      // use the browser's own native document scroll, and nothing today
+      // manages scroll position at all (not even scrollIntoView) — so
+      // window.scrollBy() is the entire mechanism needed, with nothing
+      // else to reconcile it against. Only the bare key (no modifiers)
+      // is claimed here; Shift+PageUp/PageDown ("extend the multi-line
+      // selection by a page") is a deliberate, documented non-goal for
+      // this item, so it's left completely unclaimed and falls through
+      // to whatever (nothing) it already does. The eager-clear check at
+      // the top of this listener already clears any active multi-line
+      // selection for a plain PageUp/PageDown press, since neither key
+      // matches that check's selIsExtend/selIsCopy exceptions.
+      //
+      // After scrolling, focus moves to whichever line ends up nearest
+      // the top of the viewport — resolved generically via each line's
+      // own `.el.getBoundingClientRect().top` compared against a
+      // reference offset that accounts for #notebook's own 40px top
+      // padding (see its CSS rule above), then handed to focusLine(),
+      // the same generic per-line-type dispatcher clicking/Tab already
+      // use. This deliberately does NOT resolve "which line" the way
+      // Greek letters/the integral trigger do (resolveMathField(), gated
+      // on a field actually being focused) — a page's landing line has
+      // nothing to do with what was focused before scrolling, it's
+      // purely "whichever line is now nearest the top," so no
+      // `e.target` resolution is needed at all here.
+      //
+      // Clamping at the document's edges falls out of this for free:
+      // the browser's own native scrollBy() already clamps at the
+      // document's real scroll extent (it never scrolls past the top or
+      // bottom), so a PageDown pressed near the end of the document
+      // simply scrolls as far as it can and then keeps finding/
+      // refocusing the last line on every further press, and PageUp
+      // mirrors this at the first line — no explicit boundary check
+      // needed beyond what scrollBy() and the nearest-line search
+      // already do.
+      if ((e.key === "PageDown" || e.key === "PageUp") &&
+          !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        // ~85% of a screenful rather than a full one, so consecutive
+        // pages keep a sliver of visual continuity with the previous
+        // page (the user's own call to make per TODO.md — no exact
+        // fraction was mandated).
+        var pageScrollAmount = Math.round(window.innerHeight * 0.85);
+        window.scrollBy(0, e.key === "PageDown" ? pageScrollAmount : -pageScrollAmount);
+        var pageTopRef = 40; // #notebook's own top padding
+        var pageBestLine = null, pageBestDist = Infinity;
+        for (var pgI = 0; pgI < lines.length; pgI++) {
+          var pgDist = Math.abs(lines[pgI].el.getBoundingClientRect().top - pageTopRef);
+          if (pgDist < pageBestDist) { pageBestDist = pgDist; pageBestLine = lines[pgI]; }
+        }
+        if (pageBestLine) focusLine(pageBestLine);
+        return;
       }
 
       var mod = e.ctrlKey || e.metaKey;

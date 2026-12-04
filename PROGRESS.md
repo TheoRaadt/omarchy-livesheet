@@ -2984,3 +2984,110 @@ below was verified by building (`bin/build`), running the backend tests
   pre-existing, project-wide limitation (single-letter names only),
   not a quantity/matrix-specific bug — see the `TODO.md` entry queued
   from this if the user wants multi-letter names supported.
+
+- **2026-12-04 — Shipped `PageUp`/`PageDown` line navigation.**
+  User-reported 2026-12-02; design pass by the manager 2026-12-04
+  found this converges to standard editor behavior with no real
+  product ambiguity (no `AskUserQuestion` needed) — `#notebook`/
+  `html, body` have no custom scroll container, so `window.scrollBy()`
+  against the native document scroll is the whole mechanism.
+  - Implementation (`frontend`): a new block in the document-level
+    capture-phase `keydown` listener, matching only the bare key (no
+    modifiers — `Shift+PageUp/PageDown` deliberately left unclaimed).
+    Scrolls by `Math.round(window.innerHeight * 0.85)` (85% of a
+    screenful, leaving a visual-continuity sliver between pages), then
+    finds whichever line's `.el.getBoundingClientRect().top` is
+    nearest the reference offset `40` (`#notebook`'s own top padding)
+    and calls the existing generic `focusLine()` on it — the same
+    "resolve which whole line" approach the multi-line-selection
+    feature established, so it works identically whether focus was in
+    a plain math line, a matrix cell, a graph's expression field, or a
+    program-block statement. Clamping at both document edges falls out
+    for free from `window.scrollBy()`'s own native clamp — no explicit
+    boundary code needed. Clearing an active multi-line selection also
+    needed zero new code: PageUp/PageDown simply aren't in the existing
+    eager-clear check's exceptions, so a plain press clears any
+    selection through that pre-existing mechanism.
+  - Independently re-verified by the manager (fresh browser tab, own
+    script, not reusing the subagent's): built a 40-line document,
+    confirmed repeated `PageDown` correctly clamps and stabilizes at
+    the bottom (double-checked the "nearest line" math directly —
+    line 19 really was closer to the top-reference offset than line
+    18 or 20, 8.8px vs 30px/48px distance); confirmed `PageUp` clamps
+    back at line 0; confirmed a 2-line `Shift+ArrowDown` selection is
+    cleared by a plain `PageDown`; confirmed plain `ArrowDown` inside a
+    matrix cell still does row-navigation, unaffected; confirmed
+    `PageDown` from inside a matrix cell correctly resolved focus and
+    attempted to scroll (landed on the same already-clamped value,
+    since the document was already at its scroll maximum at that
+    point — not a bug, the correct clamped result, double-checked
+    against `scrollHeight`/`innerHeight` directly). `bin/build`/
+    `bin/test` clean (7/7).
+
+- **2026-12-04 — Shipped multi-letter names via subscript (`K_A`,
+  `F_1`, `v_\beta`), per the design the manager scoped and the user
+  approved the same day** (see `TODO.md`'s now-removed entry for the
+  full rejection-of-bare-concatenation rationale). Implementation
+  (`frontend`), entirely in `src/notebook.html`, zero deviations from
+  the mandated design:
+  - New shared helper `matchCompoundSubscriptAt(str, pos)` (right
+    after `matchIdentifierAt()`): recognizes the subscript half of a
+    compound name — a bare single character or `{...}`-braced group
+    (confirmed empirically this matches the exact same MathQuill
+    bracing rule the pre-existing `M_{i,j}` indexing comment already
+    documented), validated as EXACTLY one `matchIdentifierAt()` token
+    or a plain non-negative integer; anything else (nested subscript,
+    multi-letter word like `K_max` — which MathQuill itself
+    auto-tokenizes to `K_{\max}` — a comma pair) returns null, falling
+    through to whatever already happens today.
+  - `parseDefinitionLHS()` calls this right after the base identifier
+    and folds a match into `name` as one combined string key (`"K_A"`)
+    — the ONLY change needed at any definition site: all 5 real call
+    sites (the `[` matrix-naming trigger, the `{` function-signature
+    trigger, both `"="` stale-suffix-stripping sites, and
+    `collectDefinitionFromLatex` itself) already treat `name` as an
+    opaque string and needed zero changes of their own.
+  - `parseAtom()`'s identifier-resolution tries `ident + "_" +
+    subscript` immediately after matching `ident` (before the
+    function-call check, so a compound function name like `f_1(x)` is
+    caught too), but only commits if that combined string is ALREADY a
+    registered key in `vars`/`funcs` — this is the entire
+    zero-regression mechanism: nothing before this feature ever
+    produces such a registry entry, so every pre-existing document
+    falls straight through to the unchanged `M_{i,j}`/`M_i` indexing
+    logic. Compound-name registration wins when both could apply (the
+    documented, intentional resolution order).
+  - Applies uniformly to variables, matrices, and function definitions
+    (`f_1(x):=...`), per spec. Compound names are flat, unrelated keys
+    in the same namespace single-letter names already use — no
+    hierarchical relationship to the base letter.
+  - **Minor, cosmetic gap found, not fixed** (flagged by `frontend`,
+    left for a follow-up): a compound name's own `:=` label in a named
+    matrix/function-signature line is plain `textContent`, not
+    MathQuill-rendered, so it displays literally as `"K_B"` (no real
+    subscript glyph) even though the same name renders correctly with
+    a subscript everywhere else (a plain reference, an evaluated `=`
+    result). Same root cause as the Phase-2 units `UNIT_LABEL_DISPLAY`
+    gap from an earlier session — a string reused both as a matching
+    key and as literal display text. Never affects evaluation.
+  - Independently re-verified by the manager (fresh browser tab, own
+    script): `K_A:=5` then `K_A*2=` → `10`; `F_1:=10`, `F_2:=20`,
+    `F_1+F_2=` → `30`; `f_1(x):=x+1` then `f_1(2)=` → `3`; a plain
+    single-letter function `g(x):=2x` then `g(5)=` → `10` (unaffected);
+    a pre-existing named matrix `M` with `M_{1,2}=` → `2` (indexing
+    regression, unaffected); `x:=3`, `y:=4`, `xy=` → `12` (implicit
+    multiplication of adjacent single-letter variables, completely
+    unaffected — the one correctness property this whole feature
+    depends on never breaking). `bin/build`/`bin/test` clean (7/7).
+
+- **2026-12-04 — Process note: two `frontend` delegations ran
+  concurrently on `src/notebook.html`** (the two items above) with no
+  conflict — each touched a different, non-overlapping region of the
+  file (evaluator/parsing grammar for compound names vs. the
+  document-level keydown listener for PageUp/PageDown), and both were
+  explicitly briefed on the other's concurrent presence (re-read the
+  file fresh, use targeted edits, don't touch or "clean up" the other's
+  unfamiliar changes). Worth remembering as a viable pattern when two
+  queued `TODO.md` items are independently scoped and demonstrably
+  touch disjoint regions of the same file — not a general license to
+  always run subagents in parallel on a shared file.

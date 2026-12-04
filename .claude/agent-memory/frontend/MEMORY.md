@@ -12,3 +12,4 @@
 - [Engineering-notation quantity format](engineering-notation-quantity-format.md) — formatEngineeringQuantity(), quantity-"=" only, renormalization loop, verified clean both levels
 - [Error result display](error-result-display.md) — appendErrorResult()/appendErrorResultInline(), the 4th has-result widget kind, --error custom property convention, createProgramField edit-cleanup gap found (not fixed)
 - [Multi-line selection + copy](multi-line-selection-copy.md) — Shift+Arrow select/Ctrl+C-to-clipboard: fixed a pre-existing missing-_line bug in buildMatrixContainer/convertToGraph; navigator.clipboard.writeText() HANGS FOREVER in real QtWebEngine app (no permission handler) — backend work needed, flagged not fixed
+- [Compound names via subscript](compound-names-subscript.md) — K_A/F_1/v_\beta: matchCompoundSubscriptAt(), registration-gated resolution wins over M_{i,j} indexing, matrix/function name-label plain-text display gap found not fixed

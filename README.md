@@ -26,7 +26,11 @@ Inside a math field:
   Variable, function, and matrix names are all a single Latin letter or
   a single Greek letter (see Greek letters below) — a two-letter name
   like `KA:=` doesn't become a definition at all, it's just typed as
-  literal text.
+  literal text. For a compound name, use a subscript instead:
+  `K_A:=5` or `F_1:=10` (the subscript itself must be a single letter
+  or a plain integer — `K_max` or a nested subscript like `K_{A_1}`
+  doesn't count). `K` and `K_A` are two completely independent names,
+  not a "K with a sub-part A" relationship.
 - The same shortcut also defines a single-letter **function** of one or
   more single-letter parameters, e.g. `f(x):x^2+4` renders as
   `f(x) := x^2 + 4`, or `f(x,y):\sqrt{x^2+y^2}` renders as
@@ -206,7 +210,10 @@ a **named matrix** is a real value later lines can use:
 - `A_{i,j}` (typed as a subscript) is the scalar element at row `i`,
   column `j`, 1-indexed; `A_i` is the `i`-th element when `A` is a
   single row or column (an error otherwise, telling you to use
-  `A_{i,j}` instead)
+  `A_{i,j}` instead). If `A_i` (or `A_1`, etc.) happens to also be a
+  compound name you defined separately (see the variable-naming note
+  above), that definition wins over indexing — they share the same
+  subscript syntax, but a real defined name always takes priority
 - `row(A, i)` / `col(A, j)` return a new matrix — just that row or
   column of `A`, 1-indexed — e.g. to sum a matrix's second row via a
   program block's `for` loop: `for x \in row(A,2)`
@@ -428,6 +435,7 @@ untouched.
 | `Ctrl+Shift+M` | Inside a text field: insert a live math region at the cursor |
 | `Shift+↓`/`Shift+↑` | Select a run of whole consecutive lines |
 | `Ctrl+C` (with 2+ lines selected) | Copy the selected lines to the system clipboard as text — for pasting elsewhere (a bug report, a chat), not for pasting back into the notebook |
+| `PageDown`/`PageUp` | Scroll about one screenful and refocus whichever line lands near the top |
 
 ### Greek letters
 

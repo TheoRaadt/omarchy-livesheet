@@ -8,9 +8,10 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-12-03 (multi-line copy, fixed for real this time —
-see below — plus a new Open item: subscript-based compound names
-`K_A`, fully scoped, not yet built). Physical units Phase 2, the text-field line
+Last updated: 2026-12-04. `PageUp`/`PageDown` navigation and subscript-
+based compound names (`K_A`, `F_1`) both shipped — see `PROGRESS.md`.
+Only the unnamed/inline-matrix-literal item remains Open, still needing
+a design pass. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -47,9 +48,10 @@ cleared on edit (closing the `createProgramField()` rough edge below
 for good, not just the error case), a quantity-valued bare program
 result wrongly showed "not finite", and two stale comments — all
 fixed and independently re-verified, see `PROGRESS.md`. One new
-user-reported gap remains queued below: `PageUp`/`PageDown` doing
-nothing useful (a separate `End`/`Home` gap, reported the same day,
-is fixed too — see `PROGRESS.md`). Also shipped 2026-12-02, same
+user-reported gap was queued that day: `PageUp`/`PageDown` doing
+nothing useful (since shipped 2026-12-04 — see `PROGRESS.md`; a
+separate `End`/`Home` gap, reported the same day, was fixed too — see
+`PROGRESS.md`). Also shipped 2026-12-02, same
 day: matrix cells may now hold a unit-bearing quantity (e.g. `5kg`),
 with `+`/`-`/scalar-or-matrix `*`/scalar `/` all correctly combining
 units per-cell the same way plain scalar arithmetic already does
@@ -208,160 +210,6 @@ notes and the known rough edges below.
     symbolic-simplification engines (those ARE the deep, decades-built
     core of those specific products — not a gap to close, a different
     scale of product entirely).
-
-- **`PageUp`/`PageDown` don't do anything useful — now fully scoped,
-  ready to delegate.** User-reported 2026-12-02; design pass done by
-  the manager 2026-12-04 (checked the actual layout/scroll model
-  first, not guessed):
-  - **There's no custom scroll container to work around** — `#notebook`
-    (src/notebook.html's `<div id="notebook">`) and `html, body` have
-    no `overflow`/fixed `height` of their own, so the whole page just
-    grows with content and scrolls via the browser's own default
-    document scroll (`window`/`document.scrollingElement`). Nothing
-    today manages scroll position at all — not even a `scrollIntoView`
-    call anywhere in the file; focusing an off-screen field already
-    relies entirely on the browser's native "scroll a newly-focused
-    element into view" behavior. This means `window.scrollBy(...)` is
-    the right, already-consistent mechanism — no competing scroll
-    container to reconcile.
-  - **Converges to standard editor behavior, no real product
-    ambiguity to ask the user about**: `PageDown`/`PageUp` should
-    scroll the viewport by about one screenful
-    (`window.innerHeight`, or a slightly smaller fraction like ~85-90%
-    to leave a little visual continuity between pages — a minor UX
-    call, leave the exact fraction to whoever implements this) and
-    then move focus to whichever line ends up nearest the top of the
-    viewport afterward (iterate `lines`, compare each
-    `line.el.getBoundingClientRect().top` against a small reference
-    offset near 0 — account for `#notebook`'s own `padding: 40px 48px`
-    — and call the existing generic `focusLine()` helper on the
-    closest one), same as every standard text editor's PageUp/PageDown
-    already works. Clamp at the document's first/last line exactly
-    like the Shift+ArrowUp/Down selection feature already clamps at
-    `lines.length` boundaries — `PageDown` past the last line lands on
-    (stays on) the last line, not off the end of the document;
-    `PageUp` before the first line lands on the first line.
-  - **Must work identically regardless of what's focused** — a plain
-    math line, inside a matrix cell, inside a program block, a
-    graph's expression field, a text field's embedded math region —
-    using the same generic "resolve which whole LINE this is"
-    approach the multi-line-selection feature already established
-    (`e.target.closest(".line")._line`, now reliable for every line
-    type including matrix/graph containers after this same week's
-    `_line`-stamping fix — see `PROGRESS.md`). Don't special-case
-    PageUp/PageDown's meaning per line type the way plain `ArrowUp`/
-    `ArrowDown` are repurposed for matrix-row-navigation — a "page" has
-    no obvious equivalent per-cell meaning, so it should always mean
-    "move by a whole screenful of LINES," full stop.
-  - **Where the cursor lands within the newly-focused line**: just
-    call `focusLine()`/the field's own default `.focus()` behavior,
-    same as clicking a line or Tab already does — no need to force a
-    specific End/Home-style cursor position.
-  - **Interaction with the multi-line-selection feature**: a plain
-    (unmodified) `PageUp`/`PageDown` should clear any active selection,
-    same as every other non-extending key already does (the existing
-    eager-clear check at the top of the document-level keydown
-    listener already covers this for free, as long as PageUp/PageDown
-    aren't added to its `selIsExtend`/`selIsCopy` exceptions). A
-    `Shift+PageUp`/`Shift+PageDown` "extend selection by a page" is a
-    natural follow-on but explicitly OUT of scope for this item —
-    don't build it without being asked, this item is plain
-    PageUp/PageDown navigation only, matching the original bug report.
-  - Route to `frontend`. Still needs, as empirical/UX discovery (not
-    yet done): the exact scroll-fraction constant, and live
-    verification that landing-line detection is robust across every
-    line type (a tall multi-row matrix, a graph, a heading, a program
-    block) and at both document edges.
-
-- **Multi-letter variable/matrix/function names, via a subscript
-  (`K_A`), not bare concatenation.** User hit the single-letter-name
-  limit 2026-12-03 (see the same-day `PROGRESS.md` entry) wanting a
-  two-letter matrix name (`KA`). Scoped by the manager (not a quick
-  fix — real grammar surface), then the user picked the direction via
-  `AskUserQuestion`:
-  - **Bare concatenation (`KA` as a literal two-letter name) is
-    REJECTED, not just deferred** — it's a correctness trap, not a
-    missing feature. `parseTerm()`'s implicit-multiplication lookahead
-    already treats any two adjacent letters with no operator as
-    `x*y` (the backbone of how every single-letter-heavy formula in
-    this app already reads); if `matchIdentifierAt()` ever greedily
-    matched multiple letters, defining `KA:=...` anywhere in a
-    document would silently flip the meaning of `K` next to `A`
-    ANYWHERE ELSE it occurs too — a silent, retroactive regression on
-    existing documents, not an additive change. Do not implement this,
-    even if asked again later without this context.
-  - **Chosen direction: subscript names** (`K_A`, `F_1`, `v_\beta`,
-    rendered with a real subscript) — matches how real engineering
-    notation already disambiguates this (nobody writes `KA` on paper
-    to mean one compound thing). The design work below is the
-    manager's own scope-bounding pass (read the actual code first,
-    not guessed) — treat it as non-negotiable constraints for whoever
-    implements this, not open questions to re-litigate:
-    1. **The `_` subscript is already claimed** by matrix indexing
-       (`M_{i,j}`/`M_i`, `parseAtom()` ~line 3294 on), gated at
-       evaluation time on the base identifier already being bound to
-       a matrix (`"K_...: subscript indexing requires a matrix
-       variable"` otherwise). Confirmed empirically this is genuinely
-       free, unclaimed territory for a NEW compound name: today,
-       typing `K_A:=5` does nothing useful at the definition site —
-       `parseDefinitionLHS()` only ever matches ONE `matchIdentifierAt()`
-       token (just "K"), so `rest` comes back as `"_A:=5"`, which
-       every one of its 8 call sites (grep `parseDefinitionLHS(` to
-       find them all — the `[` matrix-trigger gate, the function-vs-
-       variable check, several others) already rejects as "not a
-       recognized `:=`/`(` continuation." No existing behavior to
-       preserve there.
-    2. **The one change needed at definition sites**:
-       `parseDefinitionLHS()` itself, and ONLY it — after matching the
-       base token, optionally also consume a trailing `_` + subscript
-       (confirm MathQuill's actual bare-vs-`{...}`-braced emission for
-       a typed subscript here, the same empirical check the existing
-       `M_{i,j}` comment already did for the indexing case — don't
-       assume it's identical without checking), and return the
-       COMBINED string (`"K_A"`) as `name`. Every one of the 8 call
-       sites only ever inspects `rest`/treats `name` as an opaque
-       string key already — none of them should need their own
-       changes, but verify each one live rather than assuming.
-    3. **The one change needed at use sites**: `parseAtom()`'s existing
-       `_` branch (~3311) needs ONE new check inserted BEFORE its
-       current "requires a matrix variable" error: if the combined
-       `ident + "_" + <subscript text>` is already a registered key in
-       `vars`/`funcs`, resolve it as that compound identifier instead.
-       Falls through to today's exact indexing behavior, completely
-       unchanged, whenever no such compound name is registered — zero
-       regression risk to any existing `M_{i,j}` usage, since nothing
-       produces a compound-named registry entry until this feature
-       ships, and even then only for names someone actually defines.
-    4. **Scope the subscript itself, for a NEW compound name
-       specifically** (indexing's own subscript grammar is untouched
-       and can stay broader): exactly one `matchIdentifierAt()` token
-       (a single Latin letter or Greek command, e.g. `K_A`, `K_\beta`)
-       or a non-negative integer literal (`F_1`, `F_2` — the common
-       "indexed variable family" convention, Mathcad has this too, a
-       natural bonus beyond the user's own literal example). Explicitly
-       OUT of scope: a multi-letter word subscript (`K_max`), a nested
-       subscript (`K_{A_1}`), and a negative/expression subscript for
-       a NAME as opposed to an INDEX (where those already legitimately
-       work and must keep working).
-    5. **Compound names are flat, unrelated keys** in the same
-       `vars`/`funcs` namespace single-letter names already use — `K`
-       and `K_A` are two completely independent identifiers with no
-       hierarchical relationship, same as `K` and `x` are today. Don't
-       invent a "K has sub-members" model.
-    6. **Applies uniformly to variables, matrices, AND function
-       definitions** (`f_1(x):=...` too) for architectural consistency
-       — all three already share `parseDefinitionLHS()`, so there's no
-       principled reason to allow it for one and not the others.
-  - Still needs, as real empirical/UX discovery (not yet done, leave
-    to whoever implements this): confirming MathQuill's subscript
-    LaTeX emission in the definition-typing context specifically (not
-    just the already-confirmed indexing-RHS context), a full regression
-    pass on every existing `M_{i,j}`/`M_i` indexing test, confirming
-    autocomplete/inline-completion has no interaction (should be none —
-    it only ever suggests built-in function names, never user-defined
-    identifiers — but verify), and confirming a compound-named result
-    displays correctly (should be automatic, since it's just a longer
-    string key, but verify). Route to `frontend` once picked up.
 
 ## Known rough edges (not queued, revisit only if real use asks for them)
 
