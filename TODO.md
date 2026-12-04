@@ -209,16 +209,69 @@ notes and the known rough edges below.
     core of those specific products — not a gap to close, a different
     scale of product entirely).
 
-- **`PageUp`/`PageDown` don't do anything useful.** User-reported
-  2026-12-02. Same shape of gap as the `End`/`Home` item above: checked,
-  there's no `e.key === "PageUp"`/`"PageDown"` case anywhere in
-  `notebook.html` at all, so both keys fall through to default
-  behavior rather than any deliberate navigation (e.g. jumping by a
-  screenful of lines, or to the first/last line). Needs design first —
-  what should PageUp/PageDown actually do in a one-column notebook of
-  lines, not just "make the default less wrong" — then route to
-  `frontend` (this is a new keyboard-navigation feature, not a bug fix,
-  since nothing resembling the expected behavior exists to be broken).
+- **`PageUp`/`PageDown` don't do anything useful — now fully scoped,
+  ready to delegate.** User-reported 2026-12-02; design pass done by
+  the manager 2026-12-04 (checked the actual layout/scroll model
+  first, not guessed):
+  - **There's no custom scroll container to work around** — `#notebook`
+    (src/notebook.html's `<div id="notebook">`) and `html, body` have
+    no `overflow`/fixed `height` of their own, so the whole page just
+    grows with content and scrolls via the browser's own default
+    document scroll (`window`/`document.scrollingElement`). Nothing
+    today manages scroll position at all — not even a `scrollIntoView`
+    call anywhere in the file; focusing an off-screen field already
+    relies entirely on the browser's native "scroll a newly-focused
+    element into view" behavior. This means `window.scrollBy(...)` is
+    the right, already-consistent mechanism — no competing scroll
+    container to reconcile.
+  - **Converges to standard editor behavior, no real product
+    ambiguity to ask the user about**: `PageDown`/`PageUp` should
+    scroll the viewport by about one screenful
+    (`window.innerHeight`, or a slightly smaller fraction like ~85-90%
+    to leave a little visual continuity between pages — a minor UX
+    call, leave the exact fraction to whoever implements this) and
+    then move focus to whichever line ends up nearest the top of the
+    viewport afterward (iterate `lines`, compare each
+    `line.el.getBoundingClientRect().top` against a small reference
+    offset near 0 — account for `#notebook`'s own `padding: 40px 48px`
+    — and call the existing generic `focusLine()` helper on the
+    closest one), same as every standard text editor's PageUp/PageDown
+    already works. Clamp at the document's first/last line exactly
+    like the Shift+ArrowUp/Down selection feature already clamps at
+    `lines.length` boundaries — `PageDown` past the last line lands on
+    (stays on) the last line, not off the end of the document;
+    `PageUp` before the first line lands on the first line.
+  - **Must work identically regardless of what's focused** — a plain
+    math line, inside a matrix cell, inside a program block, a
+    graph's expression field, a text field's embedded math region —
+    using the same generic "resolve which whole LINE this is"
+    approach the multi-line-selection feature already established
+    (`e.target.closest(".line")._line`, now reliable for every line
+    type including matrix/graph containers after this same week's
+    `_line`-stamping fix — see `PROGRESS.md`). Don't special-case
+    PageUp/PageDown's meaning per line type the way plain `ArrowUp`/
+    `ArrowDown` are repurposed for matrix-row-navigation — a "page" has
+    no obvious equivalent per-cell meaning, so it should always mean
+    "move by a whole screenful of LINES," full stop.
+  - **Where the cursor lands within the newly-focused line**: just
+    call `focusLine()`/the field's own default `.focus()` behavior,
+    same as clicking a line or Tab already does — no need to force a
+    specific End/Home-style cursor position.
+  - **Interaction with the multi-line-selection feature**: a plain
+    (unmodified) `PageUp`/`PageDown` should clear any active selection,
+    same as every other non-extending key already does (the existing
+    eager-clear check at the top of the document-level keydown
+    listener already covers this for free, as long as PageUp/PageDown
+    aren't added to its `selIsExtend`/`selIsCopy` exceptions). A
+    `Shift+PageUp`/`Shift+PageDown` "extend selection by a page" is a
+    natural follow-on but explicitly OUT of scope for this item —
+    don't build it without being asked, this item is plain
+    PageUp/PageDown navigation only, matching the original bug report.
+  - Route to `frontend`. Still needs, as empirical/UX discovery (not
+    yet done): the exact scroll-fraction constant, and live
+    verification that landing-line detection is robust across every
+    line type (a tall multi-row matrix, a graph, a heading, a program
+    block) and at both document edges.
 
 - **Multi-letter variable/matrix/function names, via a subscript
   (`K_A`), not bare concatenation.** User hit the single-letter-name
