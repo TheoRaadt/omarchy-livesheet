@@ -1386,3 +1386,24 @@ the ones below already were.
     (classification AND whatever numeric/rendering step runs after),
     not just confirm classification handles both and assume the rest
     of the pipeline inherits that.
+- **2026-12-05** — When suppressing Blink's native cross-element text
+  selection during a custom mouse-drag gesture (mouse drag-select
+  across whole lines), a single `getSelection().removeAllRanges()`
+  called once at the moment the drag crosses into a different element
+  is NOT enough — confirmed live via CDP that the native `Selection`
+  re-extends on every subsequent `mousemove` and keeps `rangeCount: 1`
+  with the gesture's starting element's own text still selected, even
+  with `e.preventDefault()` on every one of those later events. Call
+  `removeAllRanges()` on EVERY qualifying mousemove for as long as the
+  custom drag stays active, not just once at the crossing — that's
+  what actually keeps the native selection at `rangeCount: 0`
+  throughout. Also: when driving a live-verify session over a raw CDP
+  WebSocket (the `livesheet-live-verify` fallback), `Input.
+  dispatchMouseEvent`/`dispatchKeyEvent` silently no-op on a SECOND
+  session that reconnects to an already-used tab — `Runtime.evaluate`
+  keeps working fine across sessions, but dispatched input goes
+  nowhere, which looks exactly like a feature bug ("my drag produced no
+  selection") if you don't know the cause. Do the whole build-state +
+  dispatch + assert sequence for one test in a single continuous
+  script/session; open a genuinely new tab for a fresh page load rather
+  than reusing an old tab's session.

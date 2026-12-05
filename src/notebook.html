@@ -9250,6 +9250,109 @@
       if (lineSelectionActive()) clearLineSelection();
     }, true);
 
+    // --- Mouse click-and-drag selection across whole lines -----------
+    // TODO.md's "Mouse click-and-drag selection" item: a mouse TRIGGER
+    // for the exact same anchorIdx/focusIdx state Shift+ArrowUp/Down
+    // already drives above — renderLineSelection()/clearLineSelection()
+    // and the Ctrl/Meta+C copy override further down need zero changes,
+    // since both already key off `lineSelection` regardless of how it
+    // got set.
+    //
+    // The real design question here (left open in TODO.md, resolved
+    // empirically): telling an ORDINARY click (must keep placing the
+    // cursor/focusing a field exactly as today, zero behavior change)
+    // apart from the START of a genuine drag-select. Confirmed live:
+    // a selection is only ever armed, never started, on mousedown —
+    // `lineDragAnchorIdx` just remembers which line the press landed
+    // on. It only turns into an actual whole-line selection once a
+    // later mousemove (while the button is still held) reports the
+    // cursor over a DIFFERENT `.line` than the anchor — a plain
+    // click-and-release with no movement, or a drag that never leaves
+    // its starting line (selecting text inside one math field, or
+    // across cells of the same matrix — `.closest(".line")` resolves a
+    // matrix's many cells to the one shared outer line, so that's
+    // "the same line" too, consistent with this selection's own
+    // whole-line granularity), never touches `lineSelection` at all and
+    // leaves native in-field/in-document text selection completely
+    // alone.
+    //
+    // Confirmed live (headless-Chromium CDP mouse events) that once the
+    // drag DOES cross into a different line, the browser's own native
+    // cross-element text selection has already started extending by
+    // that point and keeps extending on every further mousemove unless
+    // actively suppressed — `e.preventDefault()` on this capture-phase
+    // mousemove plus clearing whatever native Selection exists the
+    // instant the crossing is detected is what actually stops it; only
+    // calling `getSelection().removeAllRanges()` once, without also
+    // preventing default on subsequent moves, left the native selection
+    // visibly fighting the whole-line highlight on every next pixel of
+    // movement.
+    //
+    // Deliberately does not move real DOM focus at any point (same
+    // choice `lineSelection`'s own comment above already made for the
+    // keyboard gesture) — the field focused by mousedown's own default
+    // action stays focused throughout the drag; this only toggles the
+    // `.line-selected` class via renderLineSelection().
+    var lineDragAnchorIdx = null; // armed by a left mousedown over a line; null otherwise
+    var lineDragActive = false;   // true once the drag has crossed into a different line
+
+    document.addEventListener("mousedown", function (e) {
+      if (e.button !== 0) return;
+      var dragEl = e.target.closest ? e.target.closest(".line") : null;
+      var dragLine = dragEl && dragEl._line;
+      lineDragAnchorIdx = dragLine ? indexOf(dragLine) : null;
+      lineDragActive = false;
+    }, true);
+
+    document.addEventListener("mousemove", function (e) {
+      if (lineDragAnchorIdx === null) return;
+      // e.buttons is a live bitmask, unlike e.button (only meaningful on
+      // down/up) — bit 1 is the primary button; if it's no longer held
+      // (e.g. the button was released outside the window, so this
+      // listener's own "mouseup" below never fired), disarm rather than
+      // keep reacting to a drag that already ended.
+      if (!(e.buttons & 1)) { lineDragAnchorIdx = null; lineDragActive = false; return; }
+      var overEl = e.target.closest ? e.target.closest(".line") : null;
+      var overLine = overEl && overEl._line;
+      if (!overLine) return;
+      var overIdx = indexOf(overLine);
+      if (!lineDragActive) {
+        if (overIdx === lineDragAnchorIdx) return; // still inside the starting line
+        lineDragActive = true;
+        lineSelection.anchorIdx = lineDragAnchorIdx;
+        lineSelection.focusIdx = overIdx;
+      } else {
+        lineSelection.focusIdx = overIdx;
+      }
+      // Confirmed live (CDP mouse events against the real page): a single
+      // removeAllRanges() at the moment of first crossing is NOT enough —
+      // Blink still leaves a small native Selection sitting on the anchor
+      // line's own text (its mousedown-placed caret, extended) even
+      // though e.preventDefault() below runs on every one of these
+      // events. Clearing it again on every qualifying move, for as long
+      // as the whole-line drag is active, is what actually keeps it gone
+      // rather than just momentarily cleared once.
+      var dragSel = window.getSelection();
+      if (dragSel) dragSel.removeAllRanges();
+      renderLineSelection();
+      e.preventDefault();
+    }, true);
+
+    document.addEventListener("mouseup", function (e) {
+      if (e.button !== 0) return;
+      lineDragAnchorIdx = null;
+      lineDragActive = false;
+    }, true);
+
+    // Safety net for a drag released outside the window entirely (no
+    // mouseup ever reaches this document in that case) — otherwise a
+    // stale "armed" state could make the NEXT unrelated mousemove look
+    // like a continuation of an old gesture.
+    window.addEventListener("blur", function () {
+      lineDragAnchorIdx = null;
+      lineDragActive = false;
+    });
+
     // One global capture-phase listener handles every "this key means
     // something special" case in the app: Ctrl+S/Ctrl+Q (routed to Qt),
     // Ctrl+L (toggles paper mode, handled entirely here), Ctrl+<letter>/

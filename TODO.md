@@ -13,16 +13,22 @@ based compound names (`K_A`, `F_1`), the inline/unnamed matrix
 literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
 `odesolve` Phase 1 (numerical ODE solving, any order), a fix for
 `Super+A` (select-all) not working (an Omarchy-level merged-modifier
-chord, not a notebook.html bug), and `odesolve` Phase 2 (symbolic
-closed-form, linear constant-coefficient, order ≤2) are all
-shipped/fixed, independently re-verified — see `PROGRESS.md`. Two new
-items are now open, both designed and ready to delegate (below): native
-save/load with a quit-time save prompt (a real, round-trippable file
-format, not just the existing export), and mouse click-and-drag
-selection across whole lines (a new trigger for the existing, already
-line-type-agnostic Shift+Arrow selection/Ctrl+C-copy machinery, not a
-new mechanism). `## Open` otherwise holds only already-shipped items'
-documented out-of-scope boundaries. Physical units Phase 2, the text-field line
+chord, not a notebook.html bug), `odesolve` Phase 2 (symbolic
+closed-form, linear constant-coefficient, order ≤2), and mouse
+click-and-drag selection across whole lines (a new trigger for the
+existing, already line-type-agnostic Shift+Arrow selection/Ctrl+C-copy
+machinery, not a new mechanism) are all shipped/fixed, independently
+re-verified — see `PROGRESS.md`. One item is now open, designed and
+ready to delegate (below): native save/load with a quit-time save
+prompt (a real, round-trippable file format, not just the existing
+export). Two more were just queued 2026-12-05, not yet designed in
+detail: `Home`/`End` for document-level (first/last line) navigation,
+and arrow-key/`Tab` navigation gaps on a plain (non-matrix) math line
+(no `Tab` handling at all today, and plain `ArrowUp`/`ArrowDown` don't
+step to the adjacent line) — both need scope-bounding against already-
+claimed keys before delegating; see their own entries below. `## Open`
+otherwise holds only already-shipped items' documented out-of-scope
+boundaries. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -112,6 +118,72 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
 `PROGRESS.md` for all of it.
 
 ## Open
+
+- **`Home`/`End` for quick document-level navigation (jump to the
+  first/last line), not just within-field.** User-requested 2026-12-05
+  ("add to todo.md the using of home and end key for quick
+  navigation"). Needs scope-bounding before delegating — **this
+  collides with keys already claimed**:
+  - Plain `Home`/`End` already reaches the start/end of the current
+    sub-block (fraction/sqrt/exponent/...), and `Ctrl+Home`/`Ctrl+End`
+    already reaches the true start/end of the WHOLE current field —
+    both fixed 2026-12-03 (see `PROGRESS.md`), mirroring MathQuill's own
+    convention (plain = current sub-block, Ctrl = whole field).
+  - So there is no unclaimed `Home`/`End`/`Ctrl+Home`/`Ctrl+End`
+    combination left for a THIRD, document-level meaning ("jump to the
+    first/last line of the notebook") the way `PageUp`/`PageDown`
+    already does for line-at-a-time navigation (shipped 2026-12-04).
+    Candidates to resolve before implementing, not yet decided: repurpose
+    `Shift+Home`/`Shift+End` (currently just extends the in-field
+    selection to the sub-block/field edge — would need to check live
+    whether that's ever actually used before taking it), or confirm
+    with the user whether they actually meant something narrower (e.g.
+    `Home`/`End` reaching the true field edge is already PARTIALLY what
+    they're after, and the gap is really about repeated presses/some
+    other case not yet reproduced live).
+  - Re-verify current live behavior first (the `End`/`Home` section in
+    `PROGRESS.md` notes a prior session's naive textual scan produced a
+    false positive) rather than assuming the above is still accurate.
+
+- **Arrow keys to move between notebook lines, and `Tab` to step in/out
+  of an equation.** User-requested 2026-12-05 ("add to todo.md the
+  arrow keys for navigating through the livesheet and tab to get in
+  and out of equations"). Partially already shipped — the real gap is
+  narrower than the request sounds, so confirm scope against what's
+  below before delegating:
+  - **Already works today**, on a plain (non-matrix) math line:
+    `ArrowLeft`/`ArrowRight` at the field's edge already steps to the
+    adjacent notebook line (`onMoveOutOf()`, wired as MathQuill's
+    `moveOutOf` handler in `convertToMath()`) — same underlying
+    mechanism matrix cells/program fields/text segments already use to
+    step out to the line before/after them.
+  - **Already works today**, inside a matrix: `Tab`/`Shift+Tab` AND the
+    arrow keys both move cell-to-cell and step out to the adjacent
+    notebook line at the matrix's own edge (README's own matrix
+    section documents this) — same for program-block fields and
+    text-field segments (each has its own Tab/arrow wiring, see
+    `wireTextSegmentKeydown()`/the program-field equivalent).
+  - **The actual gap**: a plain math line's MathQuill field has NO
+    `Tab` handling wired at all (`convertToMath()`'s `handlers` object
+    only sets `enter`/`deleteOutOf`/`moveOutOf`/`edit` — no `Tab` case),
+    unlike every other field type above. Needs live verification of
+    what `Tab` currently does there before designing the fix (MathQuill
+    has no configurable `Tab` handler the way it does `moveOutOf` — the
+    existing `Tab` handling for matrix cells/program fields/text
+    segments goes through each field's OWN `keydown` listener instead,
+    the pattern to mirror here, not MathQuill's `handlers` option).
+  - **Also a gap**: plain `ArrowUp`/`ArrowDown` (not `Shift+`) on a
+    plain math/heading/pending line does nothing useful today — no
+    line-to-line stepping the way matrix cells' Up/Down (same column,
+    adjacent row) or `PageUp`/`PageDown` (shipped 2026-12-04) do. Likely
+    fix: treat a plain math/heading line as a trivial "1-row" case and
+    step to the adjacent notebook line on Up/Down, mirroring
+    `onMoveOutOf()`'s Left/Right convention — but confirm live first
+    whether Up/Down inside a MULTI-LINE construct (a fraction stacked
+    over several rows, a matrix) should keep its existing
+    sub-block-internal meaning unchanged (almost certainly yes, same as
+    the `Home`/`End` item above's plain-vs-Ctrl precedent) before
+    writing the dispatcher logic.
 
 - **Native save/load for the notebook, plus ask to save before quitting
   on unsaved work.** User-requested 2026-12-05 ("add to TODO.md the
@@ -214,43 +286,8 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
     handed the SAME agreed JSON contract (the per-line-type shape
     above) so neither side has to guess the other's half.
 
-- **Mouse click-and-drag selection across whole lines, mirroring the
-  existing keyboard one.** User-requested 2026-12-05, verbatim: "when
-  left clicking the mouse and dragging down tha all needs to be
-  selected title headings text and functions matrices all in livesheet
-  present thus should be selected and super + c or ctrl + c should copy
-  it to the clipboard."
-
-  **Smaller than it first looks — this is adding a mouse TRIGGER for
-  machinery that already exists and is already line-type-agnostic**,
-  not building cross-type selection from scratch: Shift+ArrowUp/
-  ArrowDown already selects a run of whole lines of ANY type (resolved
-  via `.closest(".line")`, which every line type shares regardless of
-  its own type-specific class — heading/math/matrix/graph/program/
-  text), tracked in `lineSelection.anchorIdx`/`focusIdx`
-  (`lineSelectionActive()`), and the existing Ctrl+C override already
-  copies that selection to the real OS clipboard as readable text — and
-  already treats `metaKey` as a Ctrl-equivalent (`selIsCopy = (e.ctrlKey
-  || e.metaKey) && ...`), so **Super+C already works today**, once a
-  selection exists by any means. Confirmed live already working this
-  session for the unrelated Super+A fix, same equivalence pattern.
-  - What's actually new: a mousedown+mousemove+mouseup gesture handler
-    that sets the SAME `lineSelection.anchorIdx` (on mousedown,
-    resolving `.closest(".line")` under the cursor) and updates the
-    SAME `focusIdx` (on mousemove while the button is held, as it
-    crosses into a different line) — reusing the existing
-    selection-highlight rendering and the existing Ctrl/Meta+C copy
-    override completely unchanged, since both already key off this
-    same shared state regardless of how it got set.
-  - **Real UX nuance, left open for empirical discovery, not
-    pre-solved here**: telling an ORDINARY click (which must keep
-    placing the cursor/focusing a field exactly as it does today, with
-    zero behavior change) apart from the START of a genuine drag-select
-    gesture — most likely "only begin a selection once the mouse has
-    actually moved into a DIFFERENT line while still held down," so a
-    plain click-and-release with no movement is never affected, but
-    confirm live rather than assume.
-  (see `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now
+- **Physical units — SI-prefix composition, shipped 2026-11-30 (see
+  `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now
   compose with almost any existing unit (`kN`, `kPa`, `MHz`, `ns`,
   `uF`/`µF`, ...), fixing the `kN` gap the user hit live. Only the
   always-out-of-scope items below remain:

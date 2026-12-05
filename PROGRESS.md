@@ -3497,3 +3497,56 @@ below was verified by building (`bin/build`), running the backend tests
     `e^x` still correctly throws `"undefined variable e"` (confirming the
     fix is scoped to Phase 2's own two helpers, not the general
     evaluator). `bin/build`/`bin/test` clean (7/7) on every rebuild.
+
+- **Mouse click-and-drag selection across whole lines** — shipped
+  2026-12-05, `src/notebook.html` (~line 9253, right after the two
+  existing `focusin` listeners, before the big keydown listener).
+  User-requested the same day ("when left clicking the mouse and
+  dragging down tha all needs to be selected... super + c or ctrl + c
+  should copy it to the clipboard"); design was written up in
+  `TODO.md` first, then delegated to `frontend` once confirmed.
+  - A pure mouse TRIGGER added on top of the existing Shift+ArrowUp/
+    ArrowDown line-selection machinery (`lineSelection.anchorIdx`/
+    `focusIdx`, `renderLineSelection()`) — nothing about selection
+    rendering or the Ctrl/Meta+C clipboard copy path changed; both
+    already worked regardless of how `lineSelection` got set, so this
+    only needed a new way to set it.
+  - Two new vars (`lineDragAnchorIdx`, `lineDragActive`) plus three
+    `document`-level capture-phase listeners (`mousedown`/`mousemove`/
+    `mouseup`) and a `window` `blur` safety net for a release outside
+    the window. `mousedown` only arms the anchor index — it never
+    touches `lineSelection`, so an ordinary click is unaffected.
+    `lineSelection` is only set once a later `mousemove` (button still
+    held, checked via `e.buttons & 1`) reports the cursor over a
+    DIFFERENT `.closest(".line")` than the anchor.
+  - TODO.md's own open question — telling an ordinary click apart from
+    a genuine drag-select — was confirmed correct as written: "only
+    begin a selection once the mouse crosses into a different line"
+    needed no adjustment. A bonus consequence found live: since
+    `.closest(".line")` resolves every cell of one matrix to that
+    matrix's single shared outer line, dragging between two cells of
+    the SAME matrix also correctly stays a no-op, consistent with this
+    feature's whole-line (not cell-level) granularity.
+  - **Real finding beyond the design doc**: a single
+    `getSelection().removeAllRanges()` at the moment of first crossing
+    into a different line did NOT suppress Blink's native
+    cross-element text selection — confirmed live via CDP that it kept
+    re-extending (`rangeCount: 1`, anchor line's own text) on every
+    later `mousemove` even with `e.preventDefault()` on each one. Fixed
+    by calling `removeAllRanges()` on every qualifying `mousemove` for
+    as long as the drag stays active, not just once — confirmed
+    `rangeCount: 0` throughout afterward.
+  - Live-verified (claude-in-chrome wasn't connected; used the
+    documented CDP fallback — served `src/` locally, drove a dedicated
+    headless Chromium instance): plain click with no movement leaves
+    `lineSelection` untouched; a drag staying inside one line (a math
+    field's own text, or two cells of one matrix) never engages
+    whole-line selection; dragging across a heading→math→matrix run,
+    both forward and backward, sets `anchorIdx`/`focusIdx` correctly
+    and highlights exactly those lines, persisting after `mouseup`;
+    `Ctrl+C` after a drag-selection produced clipboard text
+    byte-for-byte identical to the same line range selected via
+    keyboard `Shift+ArrowDown`; a drag starting on blank space below
+    all lines never arms anything. A CDP-only tooling quirk (not an
+    app bug) was found and worked around along the way — see
+    `.claude/agents/frontend.md`'s 2026-12-05 lesson.
