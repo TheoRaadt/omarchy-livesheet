@@ -10,11 +10,14 @@ to re-derive decisions already made.
 
 Last updated: 2026-12-05. `PageUp`/`PageDown` navigation, subscript-
 based compound names (`K_A`, `F_1`), the inline/unnamed matrix
-literal (`2*[k,-k;-k,k]=`), and the `F2` clickable insertion menu all
-shipped — see `PROGRESS.md`. `odesolve` Phase 1 (numerical ODE
-solving) is in progress; `## Open` below otherwise holds only
+literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
+`odesolve` Phase 1 (numerical ODE solving, any order), and a fix for
+`Super+A` (select-all) not working (an Omarchy-level merged-modifier
+chord, not a notebook.html bug) are all shipped/fixed — see
+`PROGRESS.md`. The only genuinely open item is `odesolve` Phase 2
+(symbolic closed-form, below); `## Open` otherwise holds only
 already-shipped items' documented out-of-scope boundaries, nothing
-else genuinely pending. Physical units Phase 2, the text-field line
+else pending. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
