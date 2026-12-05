@@ -1107,6 +1107,20 @@
     // of those paths.
     var lineSelection = { anchorIdx: null, focusIdx: null };
 
+    // Native save/load (TODO.md's "save/load" item): the last document
+    // state (as collectDocumentForSave() would serialize it right now,
+    // JSON.stringify()'d) that's actually on disk — set whenever a
+    // load/open completes (loadDocumentFromJson() below). The matching
+    // Qt/QML half (built in parallel, see Main.qml) ended up keeping its
+    // OWN separate baseline (window.__lastSavedDocumentJson, set there
+    // after both Save and Open/auto-load, and compared there before a
+    // quit) rather than reading this one — self-contained on that side,
+    // so this variable is set here for symmetry/possible future in-page
+    // use (e.g. a title-bar "unsaved" indicator) but has no reader of
+    // its own yet; Main.qml's own copy is what the quit-confirmation
+    // dirty check actually runs on today.
+    var lastSavedDocumentJson = null;
+
     function lineSelectionActive() {
       return lineSelection.anchorIdx !== null;
     }
@@ -6764,6 +6778,36 @@
       }
       return false;
     }
+    // Up/Down-navigation analogue of cursorInsideBracketLiteral()/
+    // cursorMidOdesolveCall() just above: true when the cursor sits
+    // directly in the field's own OUTERMOST block
+    // (mathField.__controller.root), with no enclosing \frac/nthroot/
+    // ... for MathQuill's own moveUp()/moveDown() to navigate within.
+    // Confirmed in mathquill.min.js (not assumed from the LaTeX spec):
+    // moveUp()/moveDown() bubble from `cursor.parent` looking for an
+    // ancestor COMMAND that defines upOutOf/downOutOf (only a stacked
+    // structure like \frac does) — nothing above `root` can ever
+    // define one, so Up/Down is a genuine structural no-op there.
+    // TODO.md's arrow-key-navigation item: used by the global keydown
+    // listener's own plain math/graph-line ArrowUp/ArrowDown handling
+    // to decide whether to step out to the adjacent notebook line
+    // instead of leaving the keystroke to MathQuill's (here, no-op)
+    // handling — same "only at the field's true edge" convention
+    // onMoveOutOf() already applies to Left/Right.
+    //
+    // Known, accepted narrowing: this says nothing about the cursor's
+    // immediate left/right SIBLING possibly being a \frac the cursor
+    // could jump INTO from just outside it — MathQuill's own moveUp()/
+    // moveDown() checks that case separately, before ever bubbling, so
+    // a cursor sitting right next to (not inside) a fraction would
+    // still get stepped to the adjacent line here instead of jumping
+    // into that fraction. Accepted as a reasonable, documented
+    // trade-off in favor of the much simpler, far more common "step to
+    // the adjacent line" need, rather than also replicating that
+    // narrower sibling check.
+    function cursorAtFieldRoot(mathField) {
+      return mathField.__controller.cursor.parent === mathField.__controller.root;
+    }
     function insertChar(line, ch) {
       var mathField = line.mathField;
       if (ch === ":") mathField.typedText(":=");
@@ -8372,6 +8416,68 @@
       pre.setEnd(range.startContainer, range.startOffset);
       return pre.toString().length;
     }
+    // Plain-contenteditable-line analogue of cursorAtFieldRoot() above
+    // (a pending/heading line has no MathQuill field at all, so no
+    // __controller to walk): true when the caret is already on the
+    // top-most ("up") or bottom-most ("down") VISUAL row of el's own
+    // (possibly wrapped) text, i.e. there's nowhere further within el
+    // for the browser's native Up/Down caret movement to go.
+    // TODO.md's arrow-key-navigation item: used by the global keydown
+    // listener's own pending/heading ArrowUp/ArrowDown handling to
+    // decide whether to step out to the adjacent notebook line.
+    //
+    // Deliberately does NOT compare the caret's own collapsed-Range
+    // rect against el's bounding box directly — confirmed live (a CDP
+    // session, not assumed) that a collapsed Range sitting exactly at
+    // a text node's start/end boundary can report ZERO client rects in
+    // this engine (both getClientRects() and getBoundingClientRect()
+    // then degenerate to an all-zero rect), and separately, even a
+    // genuine single-line heading's own TEXT rect sits several px
+    // inset from el's own box (line-height/vertical-centering slop)
+    // — enough to blow past any small, reasonable epsilon and wrongly
+    // report "not at the edge" for the ordinary, extremely common
+    // single-line case (confirmed live: an 8.5px gap on a 1-line
+    // heading with default styling). Comparing against the actual
+    // rendered TEXT's own first/last LINE rect (via a throwaway
+    // zero-width-space marker span, inserted at the caret and removed
+    // again immediately — the standard robust trick for measuring an
+    // exact caret position, since a real element always has a real,
+    // non-degenerate rect, unlike a collapsed Range) sidesteps both
+    // problems at once and was confirmed live across every case that
+    // matters: a single unwrapped line (both "up"/"down" true), the
+    // very start/end of wrapped multi-line text (only the matching
+    // direction true), and a middle wrapped line (both false).
+    function caretAtVerticalEdge(el, dir) {
+      var sel = window.getSelection();
+      if (!sel.rangeCount) return true;
+      var caretRange = sel.getRangeAt(0).cloneRange();
+      caretRange.collapse(true);
+      var marker = document.createElement("span");
+      marker.textContent = "​"; // zero-width space: a real, measurable point on the current line
+      caretRange.insertNode(marker);
+      var markerRect = marker.getBoundingClientRect();
+      // Restore the caret to right where the marker was, then remove
+      // it and re-merge the text node(s) insertNode() split it into —
+      // el.normalize() keeps el's own DOM shape exactly as it was
+      // before this call (a single text node), and a Range/Selection
+      // referencing a node normalize() removes is automatically
+      // remapped by the DOM spec, so `restored` stays valid afterward.
+      var restored = document.createRange();
+      restored.setStartAfter(marker);
+      restored.collapse(true);
+      marker.remove();
+      el.normalize();
+      sel.removeAllRanges();
+      sel.addRange(restored);
+
+      var contentRange = document.createRange();
+      contentRange.selectNodeContents(el);
+      var lineRects = contentRange.getClientRects();
+      if (lineRects.length === 0) return true; // an empty line has nowhere to navigate within anyway
+      var targetLine = dir === "up" ? lineRects[0] : lineRects[lineRects.length - 1];
+      var markerMid = (markerRect.top + markerRect.bottom) / 2;
+      return markerMid >= targetLine.top - 1 && markerMid <= targetLine.bottom + 1;
+    }
     // Focuses one segment — `toEnd` follows the same convention
     // focusLine()/focusCell() already use (land at the segment's last
     // position when arriving from the right/below, first position when
@@ -9490,6 +9596,38 @@
         }
       }
 
+      // --- Shift+Home / Shift+End: jump to the first/last line of the
+      // whole notebook ---------------------------------------------------
+      // TODO.md's Home/End item. Plain Home/End (just above) already
+      // reaches the true start/end of the CURRENT field's own content,
+      // and Ctrl+Home/Ctrl+End already reach the same true start/end
+      // (MathQuill's own default, confirmed correct — see the plain-
+      // Home/End comment above) — there was no unclaimed Home/End combo
+      // left for a THIRD, document-level "jump to the first/last line"
+      // meaning. Asked directly 2026-12-05: the user chose to repurpose
+      // Shift+Home/Shift+End for this, accepting the loss of its
+      // previous meaning (extending the in-field text selection to the
+      // current sub-block/field edge, or the browser's native text
+      // selection on a plain contenteditable pending/heading line).
+      // Claimed unconditionally the instant the combo matches (not
+      // gated on any particular field resolving first) — MathQuill has
+      // its own "Shift-Home"/"Shift-End" cases (confirmed in
+      // mathquill.min.js) that would otherwise still fire via its
+      // internal handling once this document-level capture-phase
+      // listener lets the event through, and the browser's own native
+      // contenteditable selection would otherwise fire for a plain
+      // pending/heading line — both are exactly the meaning being
+      // deliberately given up here, so there's no case where letting
+      // either through is preferable. Reuses focusLine(), the same
+      // dispatcher PageUp/PageDown (below) already use, so this covers
+      // every line type for free, not just a MathQuill field.
+      if ((e.key === "Home" || e.key === "End") &&
+          e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        focusLine(e.key === "Home" ? lines[0] : lines[lines.length - 1], e.key === "End");
+        return;
+      }
+
       // --- Multi-line selection: Shift+ArrowDown / Shift+ArrowUp ------
       // Copy-OUT-only feature (debugging/reporting: select a run of
       // whole lines, Ctrl+C them to the real OS clipboard as readable
@@ -9588,10 +9726,30 @@
       }
 
       var mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && !e.altKey) {
+      // Ctrl+Shift+S (Export) / Ctrl+Shift+P (Open) — checked BEFORE the
+      // plain-Ctrl block below so Shift is never swallowed by it; both
+      // confirmed free of any Greek-letter mapping (GREEK_UPPER has no
+      // "s"/"p" entry, see that table's own comment on why — Σ/Π already
+      // mean something via "$"/"#", so letting Ctrl+Shift+S/P double as
+      // Greek variable names could silently misevaluate instead of
+      // failing loudly). This is the native save/load feature's own
+      // relocation of Export off plain Ctrl+S (TODO.md/PROGRESS.md).
+      if (mod && e.shiftKey && !e.altKey) {
         if (e.key === "s" || e.key === "S") {
           e.preventDefault(); e.stopImmediatePropagation();
           window.location.href = "livesheet:export";
+          return;
+        }
+        if (e.key === "p" || e.key === "P") {
+          e.preventDefault(); e.stopImmediatePropagation();
+          window.location.href = "livesheet:open";
+          return;
+        }
+      }
+      if (mod && !e.shiftKey && !e.altKey) {
+        if (e.key === "s" || e.key === "S") {
+          e.preventDefault(); e.stopImmediatePropagation();
+          window.location.href = "livesheet:save";
           return;
         }
         if (e.key === "q" || e.key === "Q") {
@@ -10198,6 +10356,41 @@
         return;
       }
 
+      // --- ArrowUp / ArrowDown on a plain pending or heading line ------
+      // TODO.md's arrow-key-navigation item: these two line types have
+      // nothing MathQuill-shaped at all (a bare contenteditable div),
+      // which is the same "plain Up/Down does nothing useful" gap a
+      // math/graph line's own field has (see the hostLine block below
+      // for that half) — mirrored here with caretAtVerticalEdge()'s
+      // plain-DOM caret-position check instead of cursorAtFieldRoot(),
+      // since there's no MathQuill __controller to walk. Resolved via
+      // the generic `.closest(".line")._line` pattern (every line
+      // type's own container carries this, same as the multi-line-
+      // selection feature's own Shift+ArrowUp/Down block above) rather
+      // than a narrower selector, since a pending/heading line's
+      // container is just the line itself.
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
+          !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        var navLineEl = e.target.closest ? e.target.closest(".line") : null;
+        var navLine = navLineEl && navLineEl._line;
+        if (navLine && (navLine.type === "pending" || navLine.type.indexOf("heading-") === 0)) {
+          var navUp = e.key === "ArrowUp";
+          if (caretAtVerticalEdge(navLine.el, navUp ? "up" : "down")) {
+            var navIdx = indexOf(navLine);
+            if (navUp && navIdx > 0) {
+              e.preventDefault(); e.stopImmediatePropagation();
+              focusLine(lines[navIdx - 1], true);
+              return;
+            }
+            if (!navUp && navIdx < lines.length - 1) {
+              e.preventDefault(); e.stopImmediatePropagation();
+              focusLine(lines[navIdx + 1]);
+              return;
+            }
+          }
+        }
+      }
+
       // A graph's own expression field gets the same construct shortcuts
       // (sqrt, nth root, ranges, sum/product...) as a regular math line,
       // but not "=" — there's no single result to evaluate-and-append to,
@@ -10206,6 +10399,47 @@
       var hostLineEl = e.target.closest ? e.target.closest(".math-line, .graph-line") : null;
       var hostLine = hostLineEl && hostLineEl._line;
       if (!hostLine) return;
+
+      // --- Tab/Shift+Tab on a plain math or graph line -----------------
+      // TODO.md's arrow-key/Tab-navigation item: convertToMath()'s/
+      // convertToGraph()'s own MathQuill `handlers` object has no Tab
+      // case at all (MathQuill has no configurable "Tab" option the way
+      // it does moveOutOf) — unlike matrix cells/program fields/text-
+      // field math regions, which all already intercept Tab at this
+      // same document level for that exact reason (see those blocks
+      // above). Mirrors their convention exactly: step to the next/
+      // previous notebook line via onMoveOutOf(), the same mechanism
+      // ArrowRight/ArrowLeft already use at this field's own edge.
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        onMoveOutOf(hostLine, e.shiftKey ? MQ.L : MQ.R);
+        return;
+      }
+      // --- ArrowUp/ArrowDown on a plain math or graph line --------------
+      // TODO.md's arrow-key-navigation item. Plain (no Shift — Shift+Up/
+      // Down is the multi-line-selection gesture, already handled far
+      // above this point in the listener) ArrowUp/ArrowDown steps to
+      // the adjacent notebook line, but ONLY when the cursor has
+      // nowhere else to go within THIS field (cursorAtFieldRoot(), see
+      // its own comment above) — so Up/Down inside a stacked fraction/
+      // nthroot keeps navigating that sub-block exactly as it already
+      // does, the same "only at the field's true edge" convention
+      // onMoveOutOf() already applies to Left/Right.
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
+          !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+          cursorAtFieldRoot(hostLine.mathField)) {
+        var hlIdx = indexOf(hostLine);
+        if (e.key === "ArrowUp" && hlIdx > 0) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          focusLine(lines[hlIdx - 1], true);
+          return;
+        }
+        if (e.key === "ArrowDown" && hlIdx < lines.length - 1) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          focusLine(lines[hlIdx + 1]);
+          return;
+        }
+      }
 
       // "A:[" names a matrix, the same spirit as "A:3" already becoming
       // "A := 3" (see insertChar()'s ":" handling): only when the field
@@ -10585,6 +10819,303 @@
     // concept only — Qt only ever sees it already flattened to LaTeX.
     function collectDocument() {
       return lines.map(lineToDocEntry);
+    }
+
+    // --- Native save/load (TODO.md's "save/load" item) -------------------
+    // A SEPARATE, faithful round-trip format from collectDocument()/
+    // lineToDocEntry() above (export) — that path deliberately
+    // flattens every line to {type, content} (a matrix's own row/col
+    // shape, a program block's nested statement tree, a text line's
+    // segment boundaries are all lost there, which is fine for LaTeX
+    // export but not for reloading the actual document back into this
+    // app). collectDocumentForSave() instead emits one structured
+    // object per line, carrying exactly what each type's own
+    // constructor needs to rebuild it fully. A separate `backend`
+    // agent builds the Qt/QML half (Backend::saveDocument()/
+    // loadDocument(), Main.qml's Save/Open dialogs, QSettings) against
+    // this exact JSON shape, agreed on ahead of time (see TODO.md's own
+    // "Native save/load" entry) so neither side has to guess the
+    // other's.
+
+    // Recursively serializes one for/while/if's own body/thenBody/
+    // elseBody (or a program's own top-level line.statements) —
+    // mirrors runStatementList()/runStatement()'s own recursive walk,
+    // "execute" replaced with "read every field's own latex()", the
+    // same way odesolve() Phase 2 mirrored the AST layer instead of
+    // inventing a new one (see this file's own dated lessons).
+    function serializeProgramStatements(stmts) {
+      return stmts.map(function (stmt) {
+        if (stmt.kind === "assign" || stmt.kind === "return") {
+          return { kind: stmt.kind, latex: stmt.field.latex() };
+        }
+        if (stmt.kind === "break" || stmt.kind === "continue") {
+          return { kind: stmt.kind };
+        }
+        if (stmt.kind === "for") {
+          return {
+            kind: "for",
+            varLatex: stmt.varField.latex(),
+            collLatex: stmt.collField.latex(),
+            body: serializeProgramStatements(stmt.body)
+          };
+        }
+        if (stmt.kind === "while") {
+          return {
+            kind: "while",
+            condLatex: stmt.condField.latex(),
+            body: serializeProgramStatements(stmt.body)
+          };
+        }
+        // "if" is the only remaining kind.
+        return {
+          kind: "if",
+          condLatex: stmt.condField.latex(),
+          thenBody: serializeProgramStatements(stmt.thenBody),
+          elseBody: serializeProgramStatements(stmt.elseBody)
+        };
+      });
+    }
+
+    // One structured save entry per line — the save-format analogue of
+    // lineToDocEntry() above, kept completely separate from it (that
+    // function, and every call collectDocument()/export makes, stays
+    // untouched by this feature's existence). Per this file's own
+    // "every line.type dispatcher needs a case for every type" lesson:
+    // covers every type that exists as of this writing (math/matrix/
+    // program/graph/heading-1/2/3/text/pending) — a new line type added
+    // later needs a case here too, the same as focusLine()/
+    // collectDocument()/collectDefinitions().
+    function lineToSaveEntry(line) {
+      if (line.type === "math") return { type: "math", latex: line.mathField.latex() };
+      if (line.type === "matrix") {
+        return {
+          type: "matrix",
+          name: line.name || null,
+          rows: line.rows.length,
+          cols: line.maxCols || 0,
+          cells: line.rows.map(function (row) {
+            return row.map(function (field) { return field.latex(); });
+          })
+        };
+      }
+      if (line.type === "graph") {
+        return { type: "graph", latex: line.mathField.latex(), mode: line.graphMode || "2d" };
+      }
+      if (line.type === "program") {
+        return {
+          type: "program",
+          fnName: line.fnName || null,
+          fnParams: line.fnParams || null,
+          statements: serializeProgramStatements(line.statements)
+        };
+      }
+      if (line.type === "text") {
+        return {
+          type: "text",
+          segments: line.segments.map(function (seg) {
+            return seg.type === "math" ? { type: "math", latex: seg.field.latex() } : { type: "text", text: seg.el.textContent };
+          })
+        };
+      }
+      if (line.type.indexOf("heading-") === 0) {
+        return { type: "heading", level: parseInt(line.type.slice("heading-".length), 10), text: line.el.textContent };
+      }
+      // The only remaining type is "pending" (a still-untouched,
+      // undecided line) — saved as its own minimal entry so a trailing
+      // blank line reloads as the same still-blank, still-undecided
+      // line rather than being silently dropped or forced into some
+      // other type.
+      return { type: "pending" };
+    }
+
+    // Called from Qt (Main.qml's Save flow, via
+    // runJavaScript("JSON.stringify(collectDocumentForSave())")) to
+    // gather the whole document in this round-trippable save format.
+    function collectDocumentForSave() {
+      return lines.map(lineToSaveEntry);
+    }
+
+    // Inverse of serializeProgramStatements(): builds the real
+    // statement-object tree createStatementObject()/renderStatement()
+    // expect, stashing each saved field's own latex string on the
+    // object under a "_saved*" key rather than setting it immediately
+    // — renderStatement() creates each field's real MathQuill instance
+    // itself (via createProgramField()), so the latex can only be set
+    // AFTER that happens. applySavedStatementLatex() below does that in
+    // a second, separate pass once the whole (possibly nested) tree's
+    // fields actually exist.
+    function statementTreeFromSaved(saved) {
+      var stmt = createStatementObject(saved.kind);
+      if (saved.kind === "assign" || saved.kind === "return") {
+        stmt._savedLatex = saved.latex || "";
+      } else if (saved.kind === "for") {
+        stmt._savedVarLatex = saved.varLatex || "";
+        stmt._savedCollLatex = saved.collLatex || "";
+        stmt.body = (saved.body || []).map(statementTreeFromSaved);
+      } else if (saved.kind === "while") {
+        stmt._savedCondLatex = saved.condLatex || "";
+        stmt.body = (saved.body || []).map(statementTreeFromSaved);
+      } else if (saved.kind === "if") {
+        stmt._savedCondLatex = saved.condLatex || "";
+        stmt.thenBody = (saved.thenBody || []).map(statementTreeFromSaved);
+        stmt.elseBody = (saved.elseBody || []).map(statementTreeFromSaved);
+      }
+      return stmt;
+    }
+    function applySavedStatementLatex(stmt) {
+      if (stmt.field) stmt.field.latex(stmt._savedLatex || "");
+      if (stmt.varField) stmt.varField.latex(stmt._savedVarLatex || "");
+      if (stmt.collField) stmt.collField.latex(stmt._savedCollLatex || "");
+      if (stmt.condField) stmt.condField.latex(stmt._savedCondLatex || "");
+      (stmt.body || []).forEach(applySavedStatementLatex);
+      (stmt.thenBody || []).forEach(applySavedStatementLatex);
+      (stmt.elseBody || []).forEach(applySavedStatementLatex);
+    }
+
+    // Rebuilds a text-field line's own line.segments from a saved
+    // {type, text|latex} array, from scratch — used by
+    // applySavedLineEntry() below after convertToText() has already
+    // given the line its initial (single, empty) starter segment,
+    // which this discards along with anything else currently in
+    // line.segments before rebuilding.
+    function rebuildSavedTextSegments(line, savedSegments) {
+      line.segments.forEach(function (seg) { seg.el.remove(); });
+      line.segments = [];
+      (savedSegments || []).forEach(function (saved) {
+        if (saved.type === "math") {
+          var mathSeg = {};
+          var field = createTextMathField(line, mathSeg);
+          line.el.appendChild(mathSeg.el);
+          line.segments.push(mathSeg);
+          field.latex(saved.latex || "");
+        } else {
+          var textSeg = {};
+          var el = createTextSegmentEl(line, textSeg, saved.text || "");
+          line.el.appendChild(el);
+          line.segments.push(textSeg);
+        }
+      });
+      // segments[0] must always be type "text" (this feature's own
+      // invariant — see createTextSegmentEl()'s header comment). A
+      // saved document that somehow started with a math segment
+      // (shouldn't happen via this app's own UI, but a hand-edited or
+      // corrupted save file could) gets a synthetic empty leading text
+      // segment rather than silently violating it.
+      if (line.segments.length === 0 || line.segments[0].type !== "text") {
+        var leadSeg = {};
+        var leadEl = createTextSegmentEl(line, leadSeg, "");
+        line.el.insertBefore(leadEl, line.el.firstChild);
+        line.segments.unshift(leadSeg);
+      }
+    }
+
+    // Rebuilds one line from its saved entry, after createPendingLine()
+    // has already given it the brand-new, still-"pending" starting
+    // state every converter below expects — the load-time inverse of
+    // lineToSaveEntry() above, same "every type needs a case" coverage.
+    // Sets each field's .latex() directly rather than replaying
+    // keystrokes: buffered-replay via insertChar() exists only to
+    // interpret a construct-triggering character (like a lone "/"
+    // opening a fraction) the way a live keystroke would — a saved
+    // latex string is already fully-formed LaTeX, so there's nothing
+    // left to interpret.
+    function applySavedLineEntry(line, entry) {
+      if (entry.type === "math") {
+        convertToMath(line, "");
+        line.mathField.latex(entry.latex || "");
+        return;
+      }
+      if (entry.type === "matrix") {
+        // buildMatrixContainer() directly, NOT convertToMatrix()/
+        // convertMathToMatrix() — both of those also add a starter 1x1
+        // cell of their own, which would leave a stray empty leading
+        // cell once the loop below adds the saved cells too (see this
+        // file's own 2026-12-02 matrix-arithmetic-test lesson on
+        // exactly this trap, hit once already in a Node test harness).
+        buildMatrixContainer(line, entry.name || null);
+        var savedCells = entry.cells && entry.cells.length ? entry.cells : [[""]];
+        savedCells.forEach(function (rowCells) {
+          var r = addRow(line);
+          var cellsToAdd = rowCells.length ? rowCells : [""];
+          cellsToAdd.forEach(function (cellLatex) {
+            addCellToRow(line, r).latex(cellLatex || "");
+          });
+        });
+        return;
+      }
+      if (entry.type === "graph") {
+        convertToGraph(line);
+        line.mathField.latex(entry.latex || "");
+        // renderGraph() recomputes line.graphMode/the "y ="/"z =" label
+        // and redraws the plot itself from the expression plus
+        // whatever's been defined on earlier (already-rebuilt) lines —
+        // the saved "mode" above is informational only, nothing here
+        // needs it to reconstruct correctly.
+        renderGraph(line);
+        return;
+      }
+      if (entry.type === "program") {
+        // buildProgramContainer() directly, NOT convertToProgram()/
+        // convertMathToProgram() — same reasoning as the matrix case
+        // above: both of those add their own starter "assign"
+        // statement, which the tree built from entry.statements
+        // already provides.
+        buildProgramContainer(line, entry.fnName || null, entry.fnParams || null);
+        var savedStatements = (entry.statements && entry.statements.length)
+          ? entry.statements.map(statementTreeFromSaved)
+          : [statementTreeFromSaved({ kind: "assign", latex: "" })];
+        line.statements = savedStatements;
+        savedStatements.forEach(function (stmt) { renderStatement(line, stmt, line.bodyEl, null); });
+        savedStatements.forEach(applySavedStatementLatex);
+        return;
+      }
+      if (entry.type === "text") {
+        convertToText(line);
+        rebuildSavedTextSegments(line, entry.segments);
+        return;
+      }
+      if (entry.type === "heading") {
+        convertToHeading(line, entry.level || 1);
+        line.el.textContent = entry.text || "";
+        return;
+      }
+      // "pending" (or any unrecognized/future type, defensively): leave
+      // the line exactly as createPendingLine() already made it.
+    }
+
+    // Called from Qt (Main.qml's Open/startup-auto-load flow, via
+    // runJavaScript("loadDocumentFromJson(" + json + ")")) to replace
+    // the WHOLE current document with the one described by
+    // `jsonString` (collectDocumentForSave()'s own format). Clears
+    // every line-scoped piece of UI state that could otherwise point
+    // at now-removed DOM (a multi-line selection, the inline-
+    // completion dropdown) before tearing anything down — same
+    // defensive spirit as removeLine()'s own callers always refocusing
+    // somewhere afterward.
+    function loadDocumentFromJson(jsonString) {
+      var doc = JSON.parse(jsonString);
+      clearLineSelection();
+      resetCompletion();
+      while (lines.length > 0) {
+        lines[0].el.remove();
+        lines.shift();
+      }
+      doc.forEach(function (entry) {
+        var line = createPendingLine();
+        applySavedLineEntry(line, entry);
+      });
+      if (lines.length === 0) createPendingLine();
+      focusLine(lines[0]);
+      // The just-loaded document IS now the "last saved" state —
+      // re-derived from collectDocumentForSave() itself (not
+      // `jsonString` verbatim), so the dirty check this feature's own
+      // design calls for (`JSON.stringify(collectDocumentForSave()) !==
+      // lastSavedDocumentJson`) compares against this app's own
+      // canonical serialization of what it just built, rather than
+      // assuming it reproduces `jsonString` byte-for-byte (which it
+      // should, but isn't needed to for this check to be correct
+      // either way).
+      lastSavedDocumentJson = JSON.stringify(collectDocumentForSave());
     }
   </script>
 </body>

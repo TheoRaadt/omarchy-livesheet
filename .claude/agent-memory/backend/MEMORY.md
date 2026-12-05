@@ -1,0 +1,2 @@
+- [Native save/load status](native-save-load-status.md) — backend half landed 2026-12-05; what's done, what's still missing before it works end to end
+- [Parallel-build integration blind spot](parallel-build-integration-blind-spot.md) — a parallel backend/frontend build against a written contract has no automatic check they agree; verify live once both land

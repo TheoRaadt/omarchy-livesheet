@@ -18,3 +18,4 @@
 - [odesolve Phase 2](odesolve-phase2-symbolic-closed-form.md) — symbolic closed-form, order<=2: two-tier dispatch, undetermined-coefficients-via-sampling + gaussJordanEliminate, resonance shift, exp(0) cosmetic fold, no phase-shift support for cos(kx+c)
 - [Mouse drag line selection](mouse-drag-line-selection.md) — mousedown/mousemove/mouseup trigger reusing existing Shift+Arrow lineSelection state; continuous removeAllRanges() needed, not one-shot
 - [CDP multi-session input gotcha](feedback_cdp_multisession_input.md) — Input.dispatchMouseEvent/dispatchKeyEvent silently no-op on a 2nd WS session to an already-used tab; keep live-verify in one script
+- [Save/load + nav gaps](save-load-and-nav-gaps.md) — collectDocumentForSave()/loadDocumentFromJson() JSON contract, Shift+Home/End jump, Tab/ArrowUp/Down on plain lines; cursorAtFieldRoot()/caretAtVerticalEdge() helpers, dispatchEvent target-override gotcha

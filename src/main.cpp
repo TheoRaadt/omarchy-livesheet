@@ -20,6 +20,11 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("livesheet");
     app.setApplicationVersion("0.1.0");
+    // Needed for QSettings' default constructor (Backend::settings()) to
+    // resolve to a deterministic path — this is the first persistent
+    // setting this app has ever had, so there was nothing to set this for
+    // before now.
+    app.setOrganizationName("livesheet");
 
     // Matches the window to livesheet.desktop, so the Wayland compositor
     // and the app launcher use the installed icon instead of a generic one.

@@ -11,8 +11,52 @@
 #include <QProcess>
 #include <QTextStream>
 
-// Used by Main.qml to pre-fill the export dialog's path field.
+// Reads whatever lastDocumentPath QSettings already has (empty on a brand
+// first-ever run, by design — see loadDocument()'s own comment on why
+// that's left to mean "start blank" rather than being special-cased here).
+Backend::Backend(QObject *parent, const QString &settingsPath)
+    : QObject(parent), m_settingsPath(settingsPath) {
+    m_lastDocumentPath = settings().value("lastDocumentPath").toString();
+}
+
+QSettings Backend::settings() const {
+    return m_settingsPath.isEmpty() ? QSettings() : QSettings(m_settingsPath, QSettings::IniFormat);
+}
+
+// Used by Main.qml to pre-fill the export/save-as/open dialogs' path fields.
 QString Backend::homeDirectory() { return QDir::homePath(); }
+
+void Backend::setLastDocumentPath(const QString &path) {
+    if (path == m_lastDocumentPath)
+        return;
+    m_lastDocumentPath = path;
+    settings().setValue("lastDocumentPath", path);
+    emit lastDocumentPathChanged();
+}
+
+// Plain file write, no transformation — see backend.h's own comment on why
+// this deliberately doesn't go through parseDocument()/blocksToLatex() the
+// way exportLatex()/exportPdf() below do.
+bool Backend::saveDocument(const QString &json, const QString &path) const {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+        return false;
+    QTextStream out(&file);
+    out << json;
+    return true;
+}
+
+// Plain file read, no parsing — notebook.html's loadDocumentFromJson()
+// parses the text this returns. A missing/unreadable file returns an empty
+// string rather than, say, "[]", so the caller can tell "nothing to load"
+// apart from "a document that happens to be empty".
+QString Backend::loadDocument(const QString &path) const {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return QString();
+    QTextStream in(&file);
+    return in.readAll();
+}
 
 // See backend.h's own comment on why this goes through QClipboard rather
 // than the page calling navigator.clipboard.writeText() itself.

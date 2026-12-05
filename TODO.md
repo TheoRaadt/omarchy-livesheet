@@ -8,7 +8,7 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-12-05. `PageUp`/`PageDown` navigation, subscript-
+Last updated: 2026-12-06. `PageUp`/`PageDown` navigation, subscript-
 based compound names (`K_A`, `F_1`), the inline/unnamed matrix
 literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
 `odesolve` Phase 1 (numerical ODE solving, any order), a fix for
@@ -21,17 +21,30 @@ machinery, not a new mechanism), and a fix for that same copy feature
 leaking raw LaTeX macro names (`\ldots`, `\frac{}{}`, `\left(`/
 `\right)`, Greek commands, ...) into the clipboard instead of readable
 text (found by the user immediately after the drag-select feature
-shipped, same day) are all shipped/fixed, independently re-verified —
-see `PROGRESS.md`. One item is now open, designed and ready to
-delegate (below): native save/load with a quit-time save prompt (a
-real, round-trippable file format, not just the existing export). Two
-more were just queued 2026-12-05, not yet designed in detail:
-`Home`/`End` for document-level (first/last line) navigation, and
-arrow-key/`Tab` navigation gaps on a plain (non-matrix) math line (no
-`Tab` handling at all today, and plain `ArrowUp`/`ArrowDown` don't
-step to the adjacent line) — both need scope-bounding against already-
-claimed keys before delegating; see their own entries below. `## Open`
-otherwise holds only already-shipped items' documented out-of-scope
+shipped, same day) are all shipped/fixed — see `PROGRESS.md`. Also
+shipped 2026-12-06, all three run as one parallel batch (two
+delegations plus one manager-done integration fix): **native save/load**
+(`Ctrl+S` Save, `Ctrl+Shift+S` Export — relocated, `Ctrl+Shift+P` Open,
+quit-time Save/Don't Save/Cancel prompt, `QSettings`-backed auto-load
+of the last file, a brand-new round-trippable JSON format completely
+separate from the existing LaTeX/PDF export path); **`Shift+Home`/
+`Shift+End`** repurposed (user's own choice, asked directly) to jump to
+the notebook's first/last line; and the **`Tab`/arrow-key navigation
+gaps on a plain (non-matrix) math line** (no `Tab` handling at all
+before, and plain `ArrowUp`/`ArrowDown` not stepping to the adjacent
+line) are now fixed. All independently re-verified by the manager
+against the real compiled app (CDP-dispatched key combos confirmed the
+right `"livesheet:*"` string for each shortcut; physical `wtype`
+keystrokes against a throwaway test instance confirmed the Save As/
+Export/Open dialogs actually appear and a real save round-trips the
+correct JSON to disk; the quit-confirmation dialog correctly appears
+only when there are unsaved changes) — see `PROGRESS.md` for the full
+writeup, including one found-and-fixed integration gap (the frontend
+and backend halves, built in parallel, needed a small keydown-dispatch
+change neither delegation had been explicitly asked to do) and one
+harmless, since-documented redundancy (two independent, non-conflicting
+dirty-tracking variables). `## Open` is now empty of ready-to-build
+work — it holds only already-shipped items' documented out-of-scope
 boundaries. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
@@ -122,173 +135,6 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
 `PROGRESS.md` for all of it.
 
 ## Open
-
-- **`Home`/`End` for quick document-level navigation (jump to the
-  first/last line), not just within-field.** User-requested 2026-12-05
-  ("add to todo.md the using of home and end key for quick
-  navigation"). Needs scope-bounding before delegating — **this
-  collides with keys already claimed**:
-  - Plain `Home`/`End` already reaches the start/end of the current
-    sub-block (fraction/sqrt/exponent/...), and `Ctrl+Home`/`Ctrl+End`
-    already reaches the true start/end of the WHOLE current field —
-    both fixed 2026-12-03 (see `PROGRESS.md`), mirroring MathQuill's own
-    convention (plain = current sub-block, Ctrl = whole field).
-  - So there is no unclaimed `Home`/`End`/`Ctrl+Home`/`Ctrl+End`
-    combination left for a THIRD, document-level meaning ("jump to the
-    first/last line of the notebook") the way `PageUp`/`PageDown`
-    already does for line-at-a-time navigation (shipped 2026-12-04).
-    Candidates to resolve before implementing, not yet decided: repurpose
-    `Shift+Home`/`Shift+End` (currently just extends the in-field
-    selection to the sub-block/field edge — would need to check live
-    whether that's ever actually used before taking it), or confirm
-    with the user whether they actually meant something narrower (e.g.
-    `Home`/`End` reaching the true field edge is already PARTIALLY what
-    they're after, and the gap is really about repeated presses/some
-    other case not yet reproduced live).
-  - Re-verify current live behavior first (the `End`/`Home` section in
-    `PROGRESS.md` notes a prior session's naive textual scan produced a
-    false positive) rather than assuming the above is still accurate.
-
-- **Arrow keys to move between notebook lines, and `Tab` to step in/out
-  of an equation.** User-requested 2026-12-05 ("add to todo.md the
-  arrow keys for navigating through the livesheet and tab to get in
-  and out of equations"). Partially already shipped — the real gap is
-  narrower than the request sounds, so confirm scope against what's
-  below before delegating:
-  - **Already works today**, on a plain (non-matrix) math line:
-    `ArrowLeft`/`ArrowRight` at the field's edge already steps to the
-    adjacent notebook line (`onMoveOutOf()`, wired as MathQuill's
-    `moveOutOf` handler in `convertToMath()`) — same underlying
-    mechanism matrix cells/program fields/text segments already use to
-    step out to the line before/after them.
-  - **Already works today**, inside a matrix: `Tab`/`Shift+Tab` AND the
-    arrow keys both move cell-to-cell and step out to the adjacent
-    notebook line at the matrix's own edge (README's own matrix
-    section documents this) — same for program-block fields and
-    text-field segments (each has its own Tab/arrow wiring, see
-    `wireTextSegmentKeydown()`/the program-field equivalent).
-  - **The actual gap**: a plain math line's MathQuill field has NO
-    `Tab` handling wired at all (`convertToMath()`'s `handlers` object
-    only sets `enter`/`deleteOutOf`/`moveOutOf`/`edit` — no `Tab` case),
-    unlike every other field type above. Needs live verification of
-    what `Tab` currently does there before designing the fix (MathQuill
-    has no configurable `Tab` handler the way it does `moveOutOf` — the
-    existing `Tab` handling for matrix cells/program fields/text
-    segments goes through each field's OWN `keydown` listener instead,
-    the pattern to mirror here, not MathQuill's `handlers` option).
-  - **Also a gap**: plain `ArrowUp`/`ArrowDown` (not `Shift+`) on a
-    plain math/heading/pending line does nothing useful today — no
-    line-to-line stepping the way matrix cells' Up/Down (same column,
-    adjacent row) or `PageUp`/`PageDown` (shipped 2026-12-04) do. Likely
-    fix: treat a plain math/heading line as a trivial "1-row" case and
-    step to the adjacent notebook line on Up/Down, mirroring
-    `onMoveOutOf()`'s Left/Right convention — but confirm live first
-    whether Up/Down inside a MULTI-LINE construct (a fraction stacked
-    over several rows, a matrix) should keep its existing
-    sub-block-internal meaning unchanged (almost certainly yes, same as
-    the `Home`/`End` item above's plain-vs-Ctrl precedent) before
-    writing the dispatcher logic.
-
-- **Native save/load for the notebook, plus ask to save before quitting
-  on unsaved work.** User-requested 2026-12-05 ("add to TODO.md the
-  action to ask for saving when quiting"); on asking, the user chose
-  **option 2 below** (a real save/load file format, not just an
-  export-reminder) and answered two scope-bounding questions: **Ctrl+S
-  becomes Save** (the conventional meaning; export moves to a new
-  shortcut), and **the app auto-loads the last saved/opened file on
-  startup** (not always-blank). This REVISITS a prior explicit scope
-  decision (README.md's "Notes" section currently says this app skips
-  "the quit-confirmation-on-unsaved-work convention for now... a
-  single-user tool, not a published app, so keeping scope down took
-  priority") — deliberately, not an oversight.
-
-  This app currently has **no save/load mechanism for the notebook's
-  own content at all** — `Ctrl+S` (`Main.qml`'s `onNavigationRequested`,
-  `"livesheet:export"`) only opens the one-way LaTeX/PDF **export**
-  dialog (`Backend`'s existing export path, which deliberately flattens
-  every line down to `{type, content}` — see `Backend::parseDocument()`/
-  `blocksToLatex()` — fine for producing readable LaTeX, NOT sufficient
-  for a faithful round-trip: a matrix's row/col shape, a program
-  block's nested statement tree, a text line's text/math segment
-  boundaries would all be lost). Design, resolved below so this is
-  ready to delegate once picked up:
-
-  - **New, separate JSON format — do NOT reuse/modify the existing
-    `collectDocument()`/`Backend::parseDocument()` export path, which
-    must keep its current export-specific flattening unchanged.** A new
-    `collectDocumentForSave()` in `src/notebook.html` walks `lines[]`
-    and emits one structured object per line, preserving exactly what
-    each type's own constructor needs to rebuild it: heading (level +
-    text), math (`.latex()`), matrix (name if any + every cell's own
-    `.latex()`, row/col shape — NOT a single flattened bmatrix string),
-    graph (its stored expression), text (the ordered `segments` array,
-    each `{type:"text", text}` or `{type:"math", latex}`), and program
-    (the `line.statements` tree — `{kind, field/varField/collField/
-    condField, body/thenBody/elseBody}`, recursively — reusing
-    `createStatementObject()`/`createProgramField()`/
-    `insertStructural()` on load rather than inventing new construction
-    code). **Program blocks' nested statement tree is the hardest piece
-    to round-trip faithfully** — mirror the interpreter's own existing
-    recursive walk (`runStatementList()`/`runStatement()`), replacing
-    "execute" with "serialize"/"reconstruct," the same way `odesolve`
-    Phase 2 mirrored the AST layer instead of inventing a new one.
-  - **Dirty-tracking: no per-mutation-site flag** (would mean touching
-    every line-mutating function across every line type — a large,
-    high-risk blast radius for something a cheap derived check already
-    covers). Instead keep one `lastSavedDocumentJson` string (set
-    whenever a save/load/open completes) and compare
-    `JSON.stringify(collectDocumentForSave()) !== lastSavedDocumentJson`
-    — checked only right before quit (and before a plain Save, to skip
-    a no-op write).
-  - **Qt↔JS bridge: reuse the EXISTING `"livesheet:<action>"`
-    fake-navigation + `preview.runJavaScript(...)` pull/push pattern**
-    already established for export (`Main.qml`'s
-    `onNavigationRequested` + the export buttons' own
-    `runJavaScript("JSON.stringify(collectDocument())", ...)` calls) —
-    no WebChannel, no new JS↔Qt infrastructure needed. Save: QML pulls
-    `JSON.stringify(collectDocumentForSave())` via `runJavaScript`,
-    hands it to a new `Backend::saveDocument(json, path)` (a plain file
-    write — no `Block`/LaTeX transformation, the frontend already built
-    the full structure). Open/startup auto-load: a new
-    `Backend::loadDocument(path)` returns the raw JSON string, which
-    QML pushes back IN via `runJavaScript("loadDocumentFromJson(" +
-    json + ")")`, a new frontend function that clears `lines[]` and
-    rebuilds each line via the EXISTING per-type constructors, then
-    sets each field's `.latex()` directly (no keystroke replay needed).
-  - **New persistent settings (the first of their kind in this app —
-    everything else, window size/paper mode/theme, is explicitly
-    session-only today)**: `QSettings` to remember the last saved/opened
-    file's path across restarts, read at startup to auto-load it (per
-    the user's own choice above).
-  - **Keybindings — proposed, NOT yet fully confirmed**: README's own
-    Greek-letter table already claims nearly every `Ctrl+<letter>` AND
-    `Ctrl+Shift+<letter>` combo (the whole alphabet at the plain level;
-    `Ctrl+O`/`Ctrl+Shift+O` are ω/Ω specifically, so conventional
-    `Ctrl+O` for Open is NOT available). Only `Ctrl+Shift+S` and
-    `Ctrl+Shift+P` are confirmed free (README's own Greek-letters
-    section explicitly says so). Proposed: `Ctrl+S` = Save (direct
-    write to the known current path; if none yet, prompts for one —
-    acts as an implicit "Save As" on the very first save of a new
-    document); `Ctrl+Shift+S` = Export (relocated from `Ctrl+S`);
-    `Ctrl+Shift+P` = Open. A DEDICATED re-path "Save As" (for an
-    already-named document) is deliberately deferred — no free slot
-    left for it — not a gap, a phase-2-style scope cut. **Re-verify this
-    whole mapping against the live app before implementing** (this
-    research hit at least one false positive from a naive grep matching
-    this very explanatory sentence in README.md, not an actual binding
-    — don't trust a textual scan alone a second time).
-  - **Quit-time flow**: in `Main.qml`'s `"livesheet:quit"` branch, pull
-    the dirty check above via `runJavaScript` before deciding whether to
-    show a confirmation `Dialog` (Save / Don't Save / Cancel — the
-    standard three-way convention), gating the existing `Qt.quit()`
-    call; "Save" reuses the exact same save flow as `Ctrl+S`.
-  - **Routing: two delegations, safe to run in PARALLEL** (unlike the
-    earlier F2/`odesolve` overlap this session, which hit the SAME
-    file — this genuinely doesn't: frontend touches only
-    `src/notebook.html`, backend touches only `src/backend.cpp`/`.h`,
-    `src/Main.qml`, `src/main.cpp`) as long as both delegations are
-    handed the SAME agreed JSON contract (the per-line-type shape
-    above) so neither side has to guess the other's half.
 
 - **Physical units — SI-prefix composition, shipped 2026-11-30 (see
   `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now

@@ -3634,3 +3634,174 @@ below was verified by building (`bin/build`), running the backend tests
     needs no explicit ordering), then rebuilt (`bin/build`) and reran
     `bin/test` (7/7 passed) directly rather than only trusting the
     subagent's own report of having done so.
+
+- **Native save/load for the notebook, Shift+Home/Shift+End
+  document-jump, and Tab/arrow-key navigation gaps on a plain math
+  line** — all three shipped 2026-12-06, run as one parallel batch (a
+  `frontend` delegation covering all three JS-side pieces in sequence
+  to avoid two agents racing on the same file, a `backend` delegation
+  for the Qt/QML side of save/load, and one small manager-done
+  integration fix closing a gap neither delegation had been explicitly
+  assigned). All three independently re-verified by the manager against
+  the real compiled app, not just taken on the subagents' own reports.
+
+  **(1) Native save/load**, `Ctrl+S`/`Ctrl+Shift+S`/`Ctrl+Shift+P`,
+  plus a quit-time save prompt. User-requested 2026-12-05 ("add to
+  TODO.md the action to ask for saving when quiting"); design written
+  up in `TODO.md` first, confirmed via two scope questions (`Ctrl+S`
+  becomes Save; the app auto-loads the last file on startup).
+  - **Frontend half** (`src/notebook.html`): `serializeProgramStatements()`,
+    `lineToSaveEntry()`, `collectDocumentForSave()` (the save side) and
+    `statementTreeFromSaved()`, `applySavedStatementLatex()`,
+    `rebuildSavedTextSegments()`, `applySavedLineEntry()`,
+    `loadDocumentFromJson()` (the load side) — a NEW, separate JSON
+    format; `collectDocument()`/`lineToDocEntry()` (the existing LaTeX
+    export path) are completely untouched. Matrix/program loading calls
+    `buildMatrixContainer()`/`buildProgramContainer()` directly rather
+    than `convertToMatrix()`/`convertToProgram()`, which would leave a
+    stray empty leading cell/statement (the same trap a 2026-12-02
+    matrix-arithmetic lesson already documents). Program statement
+    trees are rebuilt by constructing the real `createStatementObject()`
+    -shaped tree first, running the existing `renderStatement()` once
+    per top-level statement to build the real DOM/MathQuill fields, then
+    walking the tree again setting `.latex()` — no new tree-walking
+    logic needed beyond the save-side serializer. `lastSavedDocumentJson`
+    (a module-level var) is set by `loadDocumentFromJson()` but turned
+    out to be otherwise unused — see the redundancy note below.
+  - **Backend half** (`src/backend.cpp`/`.h`, `src/Main.qml`,
+    `src/main.cpp`): `Backend::saveDocument(json, path)`/
+    `Backend::loadDocument(path)` — plain `QFile`/`QTextStream` I/O, no
+    `Block`/LaTeX transformation at all, following the existing
+    `exportLatex()` I/O style. `Q_PROPERTY lastDocumentPath`, backed by
+    `QSettings` (the first persistent setting this app has ever had —
+    everything else, window size/paper mode/theme, stayed session-only
+    until now), read at construction and auto-loaded once at startup
+    (`onLoadingChanged`, guarded by a one-shot flag). `Backend`'s
+    constructor takes an optional test-only `settingsPath` (mirroring
+    `Theme`'s own test-injectable `currentDirectory` pattern) so tests
+    never touch the real user's config. Reuses the existing
+    `"livesheet:<action>"` fake-navigation + `runJavaScript` pull/push
+    bridge already established for export — no WebChannel, no new
+    JS↔Qt transport. Three new `Dialog`s in `Main.qml`: `saveAsDialog`/
+    `openDialog` (TextField-based path entry, like the existing export
+    dialog — no native file picker exists anywhere in this app) and
+    `quitConfirmDialog` (Save/Don't Save/Cancel). The quit flow
+    (`"livesheet:quit"`) now runs a `runJavaScript` dirty-check before
+    deciding whether to show the confirmation dialog at all.
+  - **Keybindings, confirmed against the actual code** (not just
+    README text — a prior session's research had already hit one false
+    positive from a naive textual scan): `Ctrl+S` = Save (implicit
+    Save-As if no path yet), `Ctrl+Shift+S` = Export (relocated from
+    plain `Ctrl+S`), `Ctrl+Shift+P` = Open. A dedicated re-path
+    "Save As" for an already-named document is deliberately deferred —
+    no free keybinding slot left for it.
+  - **Integration gap found during the manager's own reconciliation,
+    not caught by either subagent**: the backend agent correctly added
+    the new `"livesheet:save"`/`"livesheet:open"` QML branches and
+    flagged, in its own report, that it had NOT been asked to update
+    `src/notebook.html`'s keydown handler to actually *send* those
+    strings — until that frontend-side dispatch existed, plain `Ctrl+S`
+    still sent the old `"livesheet:export"` and `Ctrl+Shift+S`/
+    `Ctrl+Shift+P` did nothing at all. Fixed directly by the manager
+    (not re-delegated — a small, well-defined change following an
+    already-established pattern exactly, the kind of integration glue
+    spanning both agents' domains that's the manager's own job per
+    `CLAUDE.md`): a new `mod && e.shiftKey` block, checked BEFORE the
+    existing plain-`Ctrl` block, sends `"livesheet:export"` on
+    `Ctrl+Shift+S` and `"livesheet:open"` on `Ctrl+Shift+P`; the plain
+    block's own `Ctrl+S` case now sends `"livesheet:save"`.
+  - **Harmless redundancy, documented not fixed**: the two delegations,
+    built in parallel without seeing each other's code, each invented
+    their own dirty-tracking baseline. `Main.qml` ended up using its
+    own self-contained `window.__lastSavedDocumentJson` (set after
+    Save/Open, read before quit) rather than reading the frontend's
+    `lastSavedDocumentJson`. Both work correctly and don't conflict
+    (different variable names — one has the `__`/`window.` prefix, one
+    doesn't) but the frontend's copy is presently unused; left in place
+    (documented with an updated comment) rather than removed, in case a
+    future in-page "unsaved" indicator wants to read it without going
+    through Qt.
+  - **Verified live by the manager against the real compiled app**
+    (a throwaway second instance, launched with
+    `QTWEBENGINE_REMOTE_DEBUGGING` set, never the user's own running
+    instance): CDP-dispatched `Ctrl+S`/`Ctrl+Shift+S`/`Ctrl+Shift+P`
+    `keydown` events and listened for `Page.frameRequestedNavigation`
+    — confirmed exactly `"livesheet:save"`/`"livesheet:export"`/
+    `"livesheet:open"`, in that order, and confirmed the page stayed on
+    `qrc:/notebook.html` (Qt correctly intercepted the navigation
+    rather than letting it actually navigate away). Then, with real
+    physical `wtype` keystrokes against the focused native window
+    (confirmed via `hyprctl activewindow -j` before every step, per
+    `livesheet-live-verify`'s own focus-drift warning — focus did drift
+    away between steps at least once and was always re-confirmed before
+    proceeding) and `grim` screenshots: `Ctrl+S` opened "Save As" with a
+    sensible default path; `Ctrl+Shift+S` opened the original Export
+    dialog; `Ctrl+Shift+P` opened "Open". Typed a real path, tabbed to
+    the Save button (Enter alone does not submit the dialog — needs an
+    actual button activation) and pressed Space — the file written to
+    disk was the exact expected `collectDocumentForSave()` shape
+    (`[{"type":"math","latex":"x:=5"}]`) for a line typed as `x:5`.
+    Made a further edit, pressed `Ctrl+Q`, and confirmed the
+    "Unsaved changes — Save changes before quitting?" dialog correctly
+    appeared (Don't Save/Save/Cancel). `bin/build`/`bin/test` clean
+    (10/10, including the backend agent's own 3 new save/load tests).
+  - A reliable way to focus a SPECIFIC window in this sandbox's
+    Lua-wrapped Hyprland was found during this verification pass, an
+    improvement over the previously-documented Alt+Tab workaround
+    (which only toggled between 2 unrelated windows here, never
+    reaching the target): `hyprctl dispatch 'hl.dsp.focus({ window =
+    "address:0x..." })'` — see the updated `livesheet-live-verify`
+    skill guidance.
+
+  **(2) `Shift+Home`/`Shift+End`** — jump to the notebook's first/last
+  line. New block in `src/notebook.html`, checked immediately after the
+  existing plain `Home`/`End` block (which already gates on
+  `!e.shiftKey`, confirmed by reading the code rather than assumed, so
+  there's no collision) and claimed unconditionally the instant the
+  combo matches, since MathQuill's own native `Shift-Home`/`Shift-End`
+  handling and the browser's native contenteditable selection are
+  exactly the meaning being given up. Reuses `focusLine()`, the same
+  dispatcher `PageUp`/`PageDown` already use. Live-verified: `Shift+Home`
+  from a middle line jumps to index 0, `Shift+End` jumps to the last
+  line, and plain `End` (no shift) still does its existing field-edge
+  behavior, unaffected.
+
+  **(3) Tab/arrow-key gaps on a plain (non-matrix) math/heading line.**
+  - `cursorAtFieldRoot(mathField)` — checks
+    `mathField.__controller.cursor.parent === mathField.__controller.root`
+    to decide whether MathQuill's own Up/Down would do anything; a
+    documented, accepted narrowing is that it doesn't separately detect
+    a cursor sitting beside (not inside) a fraction that MathQuill could
+    otherwise jump into.
+  - `caretAtVerticalEdge(el, dir)` — the plain-contenteditable analogue
+    for pending/heading lines (no MathQuill field to ask). Needed two
+    redesigns during live verification before landing on a robust
+    approach: a collapsed caret `Range` can report zero client rects
+    right at a text node's start/end boundary, and even an ordinary
+    single-line heading's own rendered-text rect sits several px inset
+    from its container's box (line-height slop) — enough to break any
+    small fixed epsilon. Fixed by inserting a temporary zero-width-space
+    marker `<span>` at the caret and comparing ITS rect (always real)
+    against the actual rendered text's own first/last line rects.
+  - Tab/Shift+Tab on a plain math/graph line now calls `onMoveOutOf()`
+    (the same mechanism `ArrowRight`/`ArrowLeft` already use at a
+    field's edge) — MathQuill has no configurable `Tab` handler the way
+    it has `moveOutOf`, so this goes through the field's own `keydown`
+    listener at the document level, the same pattern matrix cells/
+    program fields/text segments already use for their own Tab wiring.
+  - Plain `ArrowUp`/`ArrowDown` on a plain math/graph line now steps to
+    the adjacent notebook line, but ONLY when `cursorAtFieldRoot()` is
+    true — confirmed live that Up/Down inside a stacked fraction/
+    nthroot still navigates that sub-block exactly as before, unaffected.
+  - Live-verified: Tab/Shift+Tab step forward/back between plain math
+    lines; ArrowUp/ArrowDown step between plain math lines and between
+    a heading and an adjacent pending line; ArrowUp/Down stay internal
+    when the cursor is inside a `\frac`'s numerator.
+  - One generalizable test-harness finding from this work: simulating a
+    plain `Tab`/`ArrowUp`/`ArrowDown` via
+    `document.dispatchEvent(new KeyboardEvent(...))` sets `e.target` to
+    `document` itself, not whatever's actually focused — breaks any
+    `e.target.closest(...)`-based resolution in a global listener
+    unless the test harness overrides `target` via
+    `Object.defineProperty` before dispatch (previously only documented
+    for `Ctrl+<letter>` combos specifically; this generalizes it).

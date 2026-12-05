@@ -71,6 +71,52 @@ private slots:
         QCOMPARE(theme.accent(), QString("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QString("black"));
     }
+
+    // Backend::saveDocument() must write its JSON argument completely
+    // unchanged (no Block/LaTeX transformation at all, unlike
+    // parseDocument()/blocksToLatex()), and Backend::loadDocument() must
+    // read that exact text back — this is the native half of save/load's
+    // full-fidelity round trip (the frontend half, collectDocumentForSave()/
+    // loadDocumentFromJson(), lives in notebook.html and isn't covered by
+    // this C++ test suite).
+    void saveAndLoadDocumentRoundTripsRawJson()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/notebook.json";
+        Backend backend;
+        const QString json = R"([{"type":"math","latex":"a:=2"},{"type":"heading","level":1,"text":"Title"}])";
+        QVERIFY(backend.saveDocument(json, path));
+        QCOMPARE(backend.loadDocument(path), json);
+    }
+
+    // A missing/unreadable path should come back as an empty string, not
+    // garbage or a crash, so QML/JS can tell "nothing to load" apart from
+    // "a document that happens to be empty".
+    void loadDocumentReturnsEmptyStringForMissingFile()
+    {
+        QTemporaryDir dir;
+        Backend backend;
+        QCOMPARE(backend.loadDocument(dir.path() + "/does-not-exist.json"), QString());
+    }
+
+    // lastDocumentPath is the first QSettings-backed state this app has
+    // ever had: a fresh Backend should see whatever a PREVIOUS Backend
+    // instance (pointed at the same settings file) last wrote, the same
+    // way a real restart is supposed to auto-load the last saved/opened
+    // file. settingsPath keeps this test off the real user's config file,
+    // the same way Theme's own constructor takes a test directory.
+    void lastDocumentPathPersistsAcrossInstances()
+    {
+        QTemporaryDir dir;
+        const QString settingsPath = dir.path() + "/settings.ini";
+
+        Backend firstRun(nullptr, settingsPath);
+        QCOMPARE(firstRun.lastDocumentPath(), QString());
+        firstRun.setLastDocumentPath("/tmp/notebook.json");
+
+        Backend secondRun(nullptr, settingsPath);
+        QCOMPARE(secondRun.lastDocumentPath(), QString("/tmp/notebook.json"));
+    }
 };
 
 QTEST_MAIN(LivesheetTests)

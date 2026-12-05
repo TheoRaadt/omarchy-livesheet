@@ -1,6 +1,6 @@
 ---
 name: livesheet-live-verify
-description: How to live-verify a change to livesheet's src/notebook.html by actually driving the real MathQuill-based page with synthetic keystrokes and reading back the result, instead of trusting a Node-level copy of the logic alone. Covers the preferred tooling order (claude-in-chrome, then a documented DevTools-Protocol fallback, wtype against the compiled Qt app only for a genuinely native-level question like "does something intercept this key before notebook.html's own JS"), this sandbox's non-obvious hyprctl dispatch syntax and the safe wtype-Alt+Tab focus workaround, and the specific MathQuill/CDP gotchas that make a live test look like a false app bug if you don't know them. Use this skill whenever testing or verifying ANY change to src/notebook.html — a new keyboard shortcut, a new line type, a new evaluator rule — before claiming a change works, and especially whenever claude-in-chrome reports "Browser extension is not connected."
+description: How to live-verify a change to livesheet's src/notebook.html (or a native Qt/QML dialog/shortcut it bridges to) by actually driving the real MathQuill-based page or compiled app with synthetic keystrokes and reading back the result, instead of trusting a Node-level copy of the logic alone. Covers the preferred tooling order (claude-in-chrome, then a documented DevTools-Protocol fallback, wtype against the compiled Qt app only for a genuinely native-level question like "does something intercept this key before notebook.html's own JS" or "does this keybinding actually open the right native dialog"), this sandbox's non-obvious hyprctl dispatch syntax and a reliable address-targeted window-focus method (plus its focus-stealing/drift risk to a real human's own typing), a Tab+Space fallback for a Qt TextField-based dialog whose button Enter doesn't submit, and the specific MathQuill/CDP gotchas that make a live test look like a false app bug if you don't know them. Use this skill whenever testing or verifying ANY change to src/notebook.html — a new keyboard shortcut, a new line type, a new evaluator rule — before claiming a change works, and especially whenever claude-in-chrome reports "Browser extension is not connected."
 ---
 
 # Live-verifying livesheet (src/notebook.html)
@@ -60,29 +60,79 @@ bug so far).
    needs its own non-obvious syntax** — plain classic dispatcher
    strings (`hyprctl dispatch focuswindow title:livesheet`) fail with a
    Lua parse error here; this sandbox's Hyprland wraps `dispatch` in a
-   Lua layer. Don't burn time guessing `hl.dsp.*` call forms. Instead:
-   launch the app while the monitor's already-active workspace is the
-   one you want it on (a fresh window with no matching window rule
-   lands there by default, no dispatch needed), then focus it with a
-   **physical** keypress instead of any `hyprctl` focus/workspace
-   dispatch: `wtype -M alt -k Tab -m alt` (Alt+Tab, the native
-   `ALT+TAB` keybind already wired in) — confirm it worked via
-   `hyprctl activewindow -j` before sending anything further. This is
-   also the fix for the focus-stealing incident above: **never trust a
+   Lua layer.
+
+   **Reliable fix, confirmed 2026-12-06 (supersedes an earlier,
+   less reliable Alt+Tab-based workaround)**: get the target window's
+   address (`hyprctl clients -j`, match by `pid` — launch the test
+   instance yourself so you know its pid, e.g.
+   `QTWEBENGINE_REMOTE_DEBUGGING=<port> build/livesheet & disown`, or
+   `grep pid` the `clients -j` output for the right `class`), then:
+   `hyprctl dispatch 'hl.dsp.focus({ window = "address:0x..." })'`
+   (found by grepping Omarchy's own Lua config at
+   `/usr/share/omarchy/default/hypr/*.lua` for real `hl.dsp.*` call
+   examples rather than guessing the form — `hl.dsp.focus({ window =
+   "address:" .. w.address })` is the exact pattern Omarchy's own
+   workspace-switcher code uses). This reliably focused the right
+   window every time it was tried. **The previously-documented
+   `wtype -M alt -k Tab -m alt` (Alt+Tab) fallback is NOT reliable for
+   reaching a specific window**: confirmed live that with 3+ windows
+   open, it only toggled between the 2 most-recently-active ones and
+   never reached a freshly-launched third window at all, however many
+   times it was pressed — don't keep retrying it expecting it to cycle
+   further; switch to the `hl.dsp.focus` address-targeted form instead.
+
+   Regardless of which method focuses the window: **never trust a
    dispatch/focus call's own reported success — always confirm via an
    independent query (`hyprctl activewindow -j`) AND a `grim`
    screenshot showing the actual expected content landed in the actual
-   livesheet window**, not just that some command returned 0. A
-   screenshot showing the right rendered math is strictly stronger
-   proof than any API return value, and is what actually catches a
-   silent focus-steal if one happens anyway.
+   livesheet window**, not just that some command returned 0 or that
+   `activewindow -j` briefly showed the right pid. A screenshot showing
+   the right rendered content is strictly stronger proof than any API
+   return value, and is what actually catches a silent focus-steal if
+   one happens anyway — confirmed live 2026-12-06: `activewindow -j`
+   reported the right pid immediately after a focus call, but a `grim`
+   screenshot taken a few hundred milliseconds later (after a Python
+   subprocess startup delay) showed a COMPLETELY different window's
+   content, because focus had already silently drifted back to another
+   always-on-top-feeling window in the gap. Minimize the gap between
+   the focus call and whatever reads/sends real input, and re-screenshot
+   immediately after any delay before trusting the state.
 
    **One confirmed check doesn't cover the rest of a multi-step
    sequence**: focus has been observed to drift away again *between*
    two later `wtype` calls in the same verification pass, with no error
-   from either one — confirming it once right after the Alt+Tab is not
-   enough. Re-run `hyprctl activewindow -j` immediately before every
-   `wtype` call that matters, not just the first.
+   from either one — confirming it once at the start is not enough.
+   Re-run `hyprctl activewindow -j` immediately before every `wtype`
+   call that matters, not just the first, and re-focus
+   (`hl.dsp.focus`) right before each one too if anything else on the
+   desktop might be grabbing focus back (confirmed to happen here).
+
+   **This can redirect a real human's keystrokes into the test window
+   by accident** — confirmed live 2026-12-06: forcing focus onto a
+   throwaway test instance briefly pulled focus away from whatever the
+   actual user was typing into on their own machine, and a fragment of
+   their real typing landed in the test document instead (caught only
+   because it produced unexpected text in a result that was then
+   actually read back and double-checked, not because of any error).
+   Treat this as a real, if rare, side effect of any focus-forcing
+   verification step, not just a theoretical risk: keep such sessions
+   short, avoid repeated/unnecessary focus-forcing once the needed
+   checks are done, and verify unexpected-looking text in a result
+   rather than assuming your own script produced it.
+
+   **A Qt `TextField`-based dialog's `Save`/`Open` button is often NOT
+   submitted by pressing Enter in the field** — confirmed live
+   2026-12-06 on this app's new Save-As/Open dialogs (plain `TextField`
+   + a separate button, the same pattern the pre-existing export
+   dialog already uses): `wtype -k Return` after typing a path did
+   nothing. With no native mouse-click tool available in this sandbox
+   (no `xdotool`/`ydotool`/`wmctrl`), `wtype -k Tab` once to move focus
+   from the field to the button, then `wtype -k space` to activate it,
+   worked correctly. Try this Tab+Space sequence for any
+   TextField-plus-button Qt dialog in this app before assuming Enter
+   should have worked or reaching for a mouse-click tool that isn't
+   installed here.
 
 ## The DevTools-Protocol fallback (when claude-in-chrome isn't connected)
 

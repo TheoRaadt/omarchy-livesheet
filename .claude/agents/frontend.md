@@ -1407,3 +1407,100 @@ the ones below already were.
   dispatch + assert sequence for one test in a single continuous
   script/session; open a genuinely new tab for a fresh page load rather
   than reusing an old tab's session.
+- **2026-12-06** — Built save/load's JS half (`collectDocumentForSave()`/
+  `loadDocumentFromJson()`), `Shift+Home`/`Shift+End` document-jump, and
+  the Tab/ArrowUp/ArrowDown gaps on a plain math/graph/heading/pending
+  line — three independent TODO.md items done in one pass specifically
+  so they wouldn't race against a parallel `backend` agent editing
+  other files for the same save/load feature. Three real findings:
+  1. **A plain `document.dispatchEvent(new KeyboardEvent(...))` sets
+     `e.target` to `document` itself, not whatever's actually
+     focused** — breaks EVERY `e.target.closest(...)` resolution this
+     app's global keydown listener relies on (hostLine, matrix-cell,
+     program-field, pending/heading). This is the exact gotcha
+     `livesheet-live-verify` already documents for simulating
+     `Ctrl+<letter>`, but it generalizes to literally every synthetic
+     keydown dispatched this way, not just modifier combos — plain
+     `Tab`/`ArrowUp`/`ArrowDown` need the same `Object.defineProperty
+     (evt, "target", {value: document.activeElement})` override before
+     dispatch, or every target-resolution-gated branch in the listener
+     silently no-ops (looked exactly like "the feature doesn't work,"
+     not like a test-harness bug, until traced). Worth promoting this
+     wording into the skill itself next time it's touched: the existing
+     write-up frames it as a Ctrl-combo-specific note, but it's really
+     "any `document.dispatchEvent` of a synthetic KeyboardEvent, full
+     stop."
+  2. **A collapsed DOM `Range` sitting exactly at a text node's start/
+     end boundary can report ZERO `getClientRects()`, and
+     `getBoundingClientRect()` on that same empty-rects range then
+     degenerates to an all-zero rect** (confirmed live, not assumed) —
+     building a "is the caret on the top/bottom visual row of this
+     wrapped contenteditable text" check (`caretAtVerticalEdge()`,
+     needed for ArrowUp/Down on a plain pending/heading line, which has
+     no MathQuill `__controller` to walk the way a math field's own
+     `cursorAtFieldRoot()` does) on a naive "collapsed caret rect vs.
+     element bounding rect, plus a few px of epsilon" design hits this
+     dead-on for the single most common case: a heading right after
+     `placeCaretAtEnd()` (which itself produces an element-level range
+     boundary — `container=el, offset=childNodes.length` — not a
+     text-node-offset one, since it goes through
+     `selectNodeContents(el).collapse(false)`). Separately, even a
+     perfectly ordinary NON-degenerate case still has a few-px gap
+     between a line of text's own rendered glyph-box rect and its
+     containing element's padding-free bounding rect (line-height
+     leading) — confirmed live at 8.5px for a default heading, which
+     blew past a small hardcoded epsilon and made the very first,
+     simplest version of this check wrongly say "not at the edge" for
+     an ordinary single-line heading. Fixed by abandoning the
+     element-bounding-rect comparison entirely: insert a zero-width
+     (`​`) marker `<span>` at the caret via `Range.insertNode()`,
+     measure ITS real (always non-degenerate) `getBoundingClientRect()`,
+     remove it, restore the selection, and `el.normalize()` to re-merge
+     the text node `insertNode()` split — then compare that marker's
+     rect against the FIRST/LAST rect of `selectNodeContents(el)
+     .getClientRects()` (the actual rendered text's own line boxes, not
+     the element's). Confirmed correct across every case that matters
+     live: a single unwrapped line (both up/down edges true), the very
+     start/end of text wrapped across 4 visual lines (only the matching
+     direction true), and a middle wrapped line (both false). General
+     lesson: comparing a caret's geometry against its CONTAINER
+     element's own bounding box is fragile in two independent ways
+     (degenerate collapsed-range rects, and line-height/padding slop)
+     — compare against the actual rendered CONTENT's own rects instead
+     whenever a "which visual row is the caret on" question comes up
+     again.
+  3. **`cursorAtFieldRoot(mathField)`** (the math-field analogue of #2,
+     added for the same ArrowUp/Down gap on a plain math/graph line) —
+     confirmed in `mathquill.min.js` BEFORE writing it, not assumed:
+     `moveUp()`/`moveDown()` bubble from `cursor.parent` looking for an
+     ancestor COMMAND defining `upOutOf`/`downOutOf` (only `\frac`-like
+     stacked structures have one); nothing above the field's own `root`
+     block can ever define one, so `mathField.__controller.cursor.
+     parent === mathField.__controller.root` is a reliable, cheap "would
+     MathQuill's own Up/Down do anything here" test — reusing the same
+     `__controller`-walking pattern `cursorInsideBracketLiteral()`/
+     `cursorMidOdesolveCall()` already established, just for a new
+     question. Deliberately accepted as a known narrowing: this says
+     nothing about the cursor's immediate left/right SIBLING possibly
+     being a `\frac` the cursor could jump INTO from just outside it
+     (MathQuill checks that separately, before ever bubbling) — a
+     cursor sitting right next to, not inside, a fraction gets stepped
+     to the adjacent notebook line instead of jumping into the
+     fraction. Judged an acceptable, simpler trade-off rather than also
+     replicating that narrower sibling check, and reported as a known
+     edge case rather than silently decided.
+  4. Program-block statement-tree serialization/reconstruction for
+     save/load turned out to need no new traversal design at all: build
+     the real `createStatementObject()`-shaped tree up front (stashing
+     each saved field's own latex string under a `_saved*` key, since
+     `renderStatement()` is what actually creates each field's live
+     MathQuill instance), call the EXISTING `renderStatement()`
+     recursively exactly once per top-level statement to build the
+     whole DOM+field tree in one pass, then walk the same tree a second
+     time setting every field's `.latex()` now that they all exist.
+     Reused `createStatementObject()`/`renderStatement()()` completely
+     unmodified — no new program-tree-walking code needed beyond the
+     save-side serializer itself, which just mirrors
+     `runStatementList()`/`runStatement()`'s own existing recursive
+     shape with "execute" replaced by "read every field's own
+     `.latex()`".

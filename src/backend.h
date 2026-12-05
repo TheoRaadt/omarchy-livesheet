@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QSettings>
 #include <QString>
 #include <QVector>
 
@@ -8,10 +9,27 @@
 // lines, each a Title, Paragraph or Subparagraph heading, plain Text, or a
 // Math line (already given to us as LaTeX via MathQuill's .latex()). Export
 // receives that list as JSON — {"type": "...", "content": "..."} per line —
-// gathered in JS and handed here only when the user asks to export.
+// gathered in JS and handed here only when the user asks to export. This is
+// deliberately lossy (a matrix's shape, a program block's statement tree,
+// etc. all flatten to a single LaTeX string) — fine for producing readable
+// LaTeX, not a faithful round trip.
+//
+// Save/load (saveDocument()/loadDocument() below) is a completely separate,
+// NEW path that does NOT go through Block/parseDocument() at all: the
+// frontend's own collectDocumentForSave()/loadDocumentFromJson() (in
+// notebook.html) already build/consume a full-fidelity JSON structure, so
+// this side is just a raw file write/read of whatever text they hand it.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString homeDirectory READ homeDirectory CONSTANT)
+    // The last file saveDocument()/loadDocument() was pointed at, persisted
+    // via QSettings so the app can auto-load it again on the next launch —
+    // this is the first persistent setting this app has ever had (window
+    // size, paper mode, and theme are all explicitly session-only). WRITE is
+    // exposed so Main.qml can just assign backend.lastDocumentPath = path
+    // after a successful save/open, the same way any other writable
+    // Q_PROPERTY works from QML.
+    Q_PROPERTY(QString lastDocumentPath READ lastDocumentPath WRITE setLastDocumentPath NOTIFY lastDocumentPathChanged)
 
 public:
     struct Block {
@@ -20,10 +38,33 @@ public:
         QString content;
     };
 
-    explicit Backend(QObject *parent = nullptr) : QObject(parent) {}
+    // `settingsPath`, like Theme's own test-injectable `currentDirectory`,
+    // lets a test point QSettings at a throwaway temp file instead of the
+    // real user's config, so a unit test never touches real persisted
+    // state. Left empty, production code gets the normal QSettings()
+    // default (organizationName/applicationName, set in main.cpp).
+    explicit Backend(QObject *parent = nullptr, const QString &settingsPath = {});
 
-    // The directory QML should default export dialogs to.
+    // The directory QML should default export/save/open dialogs to.
     static QString homeDirectory();
+
+    QString lastDocumentPath() const { return m_lastDocumentPath; }
+    void setLastDocumentPath(const QString &path);
+
+    // Writes `json` — the frontend's full-fidelity save-format document,
+    // from collectDocumentForSave(), NOT the lossy {"type","content"} shape
+    // parseDocument() reads — verbatim to `path`. No Block/LaTeX
+    // transformation at all: the frontend has already built the whole
+    // structure, this is just a raw text write. Returns false if the file
+    // couldn't be opened for writing.
+    Q_INVOKABLE bool saveDocument(const QString &json, const QString &path) const;
+
+    // Reads `path` back as raw text for notebook.html's own
+    // loadDocumentFromJson() to parse and rebuild — no JSON parsing
+    // happens on this side. Returns an empty string if the file doesn't
+    // exist or can't be opened; callers should treat that as "nothing to
+    // load", not "an empty document".
+    Q_INVOKABLE QString loadDocument(const QString &path) const;
 
     // Writes the document as a standalone .tex file. Returns false (and
     // emits exportFinished(false, ...)) only if the file couldn't be opened
@@ -68,4 +109,13 @@ public:
 
 signals:
     void exportFinished(bool success, QString message);
+    void lastDocumentPathChanged();
+
+private:
+    // Returns a QSettings bound to m_settingsPath (test mode) or the
+    // normal application-wide default (production).
+    QSettings settings() const;
+
+    QString m_settingsPath;
+    QString m_lastDocumentPath;
 };

@@ -119,3 +119,40 @@ from a remembered older-Qt API. Any future feature trying to use a
 browser permission-gated API (clipboard, notifications, geolocation,
 media capture, ...) from inside `WebEngineView` needs the same check:
 don't assume headless-Chromium-works implies the real app will.
+
+**2026-12-05: this app's QML↔JS bridge has no notion of "the JS call
+failed" — a `runJavaScript` callback over a `ReferenceError`'d
+expression just comes back `undefined`, silently.** Built native
+save/load (`Backend::saveDocument()`/`loadDocument()`,
+`lastDocumentPath` via `QSettings`) in parallel with a `frontend`
+agent building the JS half (`collectDocumentForSave()`/
+`loadDocumentFromJson()` in `notebook.html`) from the same written
+contract, with neither side able to see the other's code mid-flight.
+That's fine for getting both halves built, but it means this side's
+`preview.runJavaScript("JSON.stringify(collectDocumentForSave())", ...)`
+degrades to passing `undefined` straight into a `Q_INVOKABLE` taking
+`QString` if the frontend's function doesn't exist yet (or is named
+differently than agreed) — no exception crosses the boundary, no
+console error, just a wrong value flowing silently into
+`saveDocument()`. Don't trust a clean build + a clean QtTest run as
+proof the cross-file contract actually lines up once both halves
+land — load the real app and exercise the actual keystroke path once
+both sides are in, the same "QtTest isn't enough" lesson
+`livesheet-backend-gotchas` already makes for `pdflatex`/theme-
+following, just for a same-session parallel-build boundary instead of
+an external process.
+
+**2026-12-05: a keybinding remap that moves a shortcut's *meaning*
+(not just adds a new one) only half-works if just one side of the
+Qt/JS split implements it.** Backend scope for this feature was
+explicitly "QML only, don't touch `notebook.html`," but the actual
+key-to-action mapping (which key sends which `"livesheet:<action>"`
+string) lives entirely in `notebook.html`'s keydown handler — so
+implementing the QML-side `onNavigationRequested` branches for
+`"livesheet:save"`/`"livesheet:open"` is necessary but not sufficient;
+until `notebook.html`'s keydown handler is *also* updated to actually
+send those strings on `Ctrl+S`/`Ctrl+Shift+P` (frontend's job), the
+new QML code is live but unreachable from the keyboard. When a feature
+splits a single keybinding's behavior across both domains, say
+explicitly in the handoff which side owns the actual keydown-to-string
+mapping — don't assume "QML only" scoping covers the whole key-remap.

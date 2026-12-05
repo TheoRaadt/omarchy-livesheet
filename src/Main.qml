@@ -21,10 +21,106 @@ ApplicationWindow {
     Material.accent: theme.accent
     Material.roundedScale: theme.radius
 
-    // Opened by the page itself via the Ctrl+S / "livesheet:export"
-    // navigation trick below. Both buttons ask the page for the whole
-    // document as JSON (via collectDocument(), defined in notebook.html)
-    // and hand it to the matching Backend method.
+    // --- Save/load state -------------------------------------------------
+    // See TODO.md's "Native save/load for the notebook" entry for the full
+    // design. backend.lastDocumentPath (a real QSettings-backed Q_PROPERTY,
+    // see backend.h) is the single source of truth for "the file Ctrl+S
+    // writes to without asking" — empty means "never saved/opened yet",
+    // and it's also what survives a restart for the auto-load-on-startup
+    // requirement (wired up in the WebEngineView's onLoadingChanged below).
+    property bool pendingQuitAfterSave: false
+    property bool didAutoLoad: false
+
+    // Pushes `json` (the raw JSON text just saved/loaded on disk — already
+    // a valid JS array literal, NOT something to JSON.stringify() again
+    // here) into the page via loadDocumentFromJson() (notebook.html), then
+    // re-derives the save/quit dirty-check baseline from the page's OWN
+    // collectDocumentForSave() rather than trusting the raw file text
+    // verbatim — so a harmless re-serialization difference (key order,
+    // whitespace) right after a load never shows up as a spurious
+    // "unsaved changes" prompt a moment later. window.__lastSavedDocumentJson
+    // is a plain global THIS file owns and updates itself — deliberately,
+    // so this side never has to depend on guessing notebook.html's own
+    // internal dirty-tracking variable's exact name.
+    function pushJsonToPage(json) {
+        preview.runJavaScript(
+            "loadDocumentFromJson(" + json + "); " +
+            "window.__lastSavedDocumentJson = JSON.stringify(collectDocumentForSave());")
+    }
+
+    // The one save path both Ctrl+S (already-named document) and the
+    // Save-As dialog (first-ever save, or a quit-time save with nothing
+    // named yet) funnel through. Pulls the full-fidelity save-format
+    // document from the page, hands it to Backend::saveDocument() for a
+    // plain file write, and on success remembers `path` as the new
+    // lastDocumentPath (persisted via QSettings) and refreshes the dirty-
+    // check baseline. pendingQuitAfterSave lets the quit-confirmation
+    // dialog's own "Save" button reuse this exact function and just quit
+    // once the async save actually finishes, instead of duplicating the
+    // save logic there too.
+    function saveToPath(path) {
+        preview.runJavaScript("JSON.stringify(collectDocumentForSave())", function (json) {
+            var ok = backend.saveDocument(json, path)
+            if (ok) {
+                backend.lastDocumentPath = path
+                preview.runJavaScript("window.__lastSavedDocumentJson = " + JSON.stringify(json) + ";")
+            }
+            showStatus(ok ? qsTr("Saved to %1").arg(path) : qsTr("Failed to save %1").arg(path), ok)
+            if (pendingQuitAfterSave) {
+                pendingQuitAfterSave = false
+                if (ok) Qt.quit()
+            }
+        })
+    }
+
+    // Opens `path`. A missing/unreadable file (backend.loadDocument()
+    // returning "") is treated as "nothing to load" and left silent rather
+    // than wiping whatever's currently in the notebook.
+    function openFromPath(path) {
+        var json = backend.loadDocument(path)
+        if (json !== "") {
+            pushJsonToPage(json)
+            backend.lastDocumentPath = path
+        } else {
+            showStatus(qsTr("Could not open %1").arg(path), false)
+        }
+    }
+
+    // Transient feedback for an action with no dialog of its own to show a
+    // result in — most Ctrl+S saves (to an already-known path) never open
+    // any dialog at all, so this is the only way a write failure would
+    // ever be visible.
+    function showStatus(message, ok) {
+        statusLabel.text = message
+        statusLabel.color = ok ? "#8f8" : "#f88"
+        statusLabel.visible = true
+        statusHideTimer.restart()
+    }
+
+    Label {
+        id: statusLabel
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 12
+        z: 100
+        visible: false
+        padding: 8
+        background: Rectangle { color: "#202024"; radius: 6 }
+    }
+    Timer {
+        id: statusHideTimer
+        interval: 2500
+        onTriggered: statusLabel.visible = false
+    }
+
+    // Opened by the page itself via the Ctrl+Shift+S / "livesheet:export"
+    // navigation trick below (relocated from plain Ctrl+S, which is now
+    // Save — see saveAsDialog/openDialog/quitConfirmDialog below for the
+    // rest of the save/load feature). Both buttons ask the page for the
+    // whole document as JSON (via collectDocument(), defined in
+    // notebook.html) and hand it to the matching Backend method — this is
+    // the pre-existing, deliberately lossy one-way export, NOT the new
+    // full-fidelity save/load path, and stays completely untouched by it.
     Dialog {
         id: exportDialog
         anchors.centerIn: parent
@@ -84,25 +180,182 @@ ApplicationWindow {
         }
     }
 
+    // Shown only on the very first save of a not-yet-named document
+    // (Ctrl+S with no lastDocumentPath yet) — acts as an implicit
+    // "Save As" for that one case, same convention exportDialog already
+    // uses (a plain TextField path entry, not a native system file
+    // picker — nothing else in this app uses one, so this follows suit
+    // rather than introducing a third pattern). A dedicated re-path
+    // "Save As" for an ALREADY-named document is deliberately out of
+    // scope — see TODO.md's "Native save/load for the notebook" entry.
+    Dialog {
+        id: saveAsDialog
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Save As")
+        standardButtons: Dialog.Cancel
+        width: 420
+
+        onOpened: saveAsPath.forceActiveFocus()
+        onClosed: preview.forceActiveFocus()
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+
+            TextField {
+                id: saveAsPath
+                Layout.fillWidth: true
+                placeholderText: qsTr("/path/to/document.json")
+                text: backend.homeDirectory + "/document.json"
+            }
+            Button {
+                text: qsTr("Save")
+                highlighted: true
+                onClicked: {
+                    saveAsDialog.close()
+                    saveToPath(saveAsPath.text)
+                }
+            }
+        }
+    }
+
+    // Ctrl+Shift+P ("livesheet:open" below): load a previously saved
+    // .json document, replacing whatever's currently in the notebook.
+    Dialog {
+        id: openDialog
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Open")
+        standardButtons: Dialog.Cancel
+        width: 420
+
+        onOpened: openPath.forceActiveFocus()
+        onClosed: preview.forceActiveFocus()
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+
+            TextField {
+                id: openPath
+                Layout.fillWidth: true
+                placeholderText: qsTr("/path/to/document.json")
+                text: backend.lastDocumentPath !== "" ? backend.lastDocumentPath : backend.homeDirectory + "/document.json"
+            }
+            Button {
+                text: qsTr("Open")
+                highlighted: true
+                onClicked: {
+                    openDialog.close()
+                    openFromPath(openPath.text)
+                }
+            }
+        }
+    }
+
+    // Ctrl+Q ("livesheet:quit" below) with unsaved changes pending: the
+    // standard Save / Don't Save / Cancel three-way. "Cancel" is Dialog's
+    // own standardButtons.Cancel, which just closes this dialog without
+    // ever calling Qt.quit() — aborting the quit entirely, same as if
+    // Ctrl+Q had never been pressed.
+    Dialog {
+        id: quitConfirmDialog
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Unsaved changes")
+        standardButtons: Dialog.Cancel
+        width: 360
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+
+            Label {
+                text: qsTr("Save changes before quitting?")
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                spacing: 8
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    text: qsTr("Don't Save")
+                    onClicked: {
+                        quitConfirmDialog.close()
+                        Qt.quit()
+                    }
+                }
+                Button {
+                    text: qsTr("Save")
+                    highlighted: true
+                    onClicked: {
+                        quitConfirmDialog.close()
+                        pendingQuitAfterSave = true
+                        if (backend.lastDocumentPath !== "") {
+                            saveToPath(backend.lastDocumentPath)
+                        } else {
+                            saveAsPath.text = backend.homeDirectory + "/document.json"
+                            saveAsDialog.open()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // The app's entire surface: the notebook page fills the window.
     WebEngineView {
         id: preview
         anchors.fill: parent
         url: "qrc:/notebook.html"
 
-        // The page routes Ctrl+S and Ctrl+Q through a fake navigation to
-        // "livesheet:..." because it owns every keystroke (it's the only
-        // input surface), so plain QML Shortcuts would never see them.
-        // request.reject() cancels the fake navigation itself — the page
-        // never actually goes anywhere.
+        // The page routes Ctrl+S, Ctrl+Shift+S, Ctrl+Shift+P, and Ctrl+Q
+        // through a fake navigation to "livesheet:..." because it owns
+        // every keystroke (it's the only input surface), so plain QML
+        // Shortcuts would never see them. request.reject() cancels the
+        // fake navigation itself — the page never actually goes anywhere.
         onNavigationRequested: function (request) {
             const target = request.url.toString()
-            if (target === "livesheet:export") {
+            if (target === "livesheet:save") {
+                // Ctrl+S: write straight to the known current path. On a
+                // never-saved document (lastDocumentPath still empty),
+                // there's nothing to write to yet, so this acts as an
+                // implicit "Save As" instead.
+                request.reject()
+                if (backend.lastDocumentPath !== "") {
+                    saveToPath(backend.lastDocumentPath)
+                } else {
+                    saveAsPath.text = backend.homeDirectory + "/document.json"
+                    saveAsDialog.open()
+                }
+            } else if (target === "livesheet:open") {
+                request.reject()
+                openPath.text = backend.lastDocumentPath !== "" ? backend.lastDocumentPath : backend.homeDirectory + "/document.json"
+                openDialog.open()
+            } else if (target === "livesheet:export") {
+                // Relocated to Ctrl+Shift+S — see exportDialog's own
+                // comment above.
                 request.reject()
                 exportDialog.open()
             } else if (target === "livesheet:quit") {
+                // Ask the page itself whether there's anything unsaved
+                // (comparing its own collectDocumentForSave() against the
+                // window.__lastSavedDocumentJson baseline this file
+                // maintains — see pushJsonToPage()/saveToPath() above) and
+                // only interpose the three-way confirmation dialog if so.
+                // collectDocumentForSave() might not exist yet if this
+                // lands before the frontend half of save/load does, in
+                // which case this degrades to the old "always quit
+                // immediately" behavior rather than erroring.
                 request.reject()
-                Qt.quit()
+                preview.runJavaScript(
+                    "typeof collectDocumentForSave === 'function' ? " +
+                    "JSON.stringify(collectDocumentForSave()) !== (window.__lastSavedDocumentJson || '') : false",
+                    function (dirty) {
+                        if (dirty) quitConfirmDialog.open()
+                        else Qt.quit()
+                    })
             } else if (target === "livesheet:copy") {
                 // The multi-line-selection Ctrl+C override (notebook.html)
                 // stashes the text it wants copied on this global first,
@@ -118,11 +371,24 @@ ApplicationWindow {
             }
         }
 
-        // Without this, the window can open with keyboard focus
-        // nowhere in particular, so the first few keystrokes get lost.
+        // Without the forceActiveFocus(), the window can open with
+        // keyboard focus nowhere in particular, so the first few
+        // keystrokes get lost. didAutoLoad guards the auto-load itself so
+        // it only ever runs once per launch, even if this fires more than
+        // once (e.g. a future page reload) — lastDocumentPath is "first
+        // run ever" when empty, per the user's own explicit choice that a
+        // never-saved app starts blank rather than prompting for a file.
         onLoadingChanged: function (info) {
-            if (info.status === WebEngineView.LoadSucceededStatus)
+            if (info.status === WebEngineView.LoadSucceededStatus) {
                 preview.forceActiveFocus()
+                if (!didAutoLoad) {
+                    didAutoLoad = true
+                    if (backend.lastDocumentPath !== "") {
+                        var json = backend.loadDocument(backend.lastDocumentPath)
+                        if (json !== "") pushJsonToPage(json)
+                    }
+                }
+            }
         }
 
         // Kept even though nothing currently calls
