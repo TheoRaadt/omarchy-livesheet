@@ -1093,7 +1093,8 @@ below was verified by building (`bin/build`), running the backend tests
 ## Not done / out of scope (per README's own "Notes" section)
 
 - No i18n (`qsTr`/translation catalogs) — explicitly skipped.
-- No quit-confirmation-on-unsaved-work — explicitly skipped.
+- No quit-confirmation-on-unsaved-work — was explicitly skipped; now
+  revisited and queued as an open `TODO.md` item (2026-12-05).
 
 ## Verification log
 

@@ -15,9 +15,12 @@ literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
 `Super+A` (select-all) not working (an Omarchy-level merged-modifier
 chord, not a notebook.html bug), and `odesolve` Phase 2 (symbolic
 closed-form, linear constant-coefficient, order ≤2) are all
-shipped/fixed, independently re-verified — see `PROGRESS.md`. `##
-Open` otherwise holds only already-shipped items' documented
-out-of-scope boundaries, nothing else pending. Physical units Phase 2, the text-field line
+shipped/fixed, independently re-verified — see `PROGRESS.md`. The only
+genuinely open item now is asking to save before quitting on unsaved
+work (below — needs a product-fork question resolved before
+delegating, since this app currently has no save/load mechanism at
+all, only export). `## Open` otherwise holds only already-shipped
+items' documented out-of-scope boundaries. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -108,8 +111,50 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
 
 ## Open
 
-`## Open` currently holds only already-shipped items' documented
-out-of-scope boundaries, nothing pending.
+- **Ask to save before quitting on unsaved work.** User-requested
+  2026-12-05 ("add to TODO.md the action to ask for saving when
+  quiting"). This REVERSES a prior explicit scope decision (README.md's
+  own "Notes" section currently says this app skips "the
+  quit-confirmation-on-unsaved-work convention for now... a single-user
+  tool, not a published app, so keeping scope down took priority") — on
+  REVISITING, not a self-contradiction to leave both saying different
+  things once this is actually built.
+  - **Real open fork, not yet resolved — needs an `AskUserQuestion`
+    before delegating, per this project's own scope-bounding
+    convention**: this app currently has **no save/load mechanism for
+    the notebook's own content at all**. `Ctrl+S` (`Main.qml`'s
+    `onNavigationRequested`, `"livesheet:export"`) opens the
+    LaTeX/PDF **export** dialog (`Backend`'s existing export path) —
+    one-way, not a round-trippable save format; there is no "Save As"/
+    "Open" for a livesheet document, and `Ctrl+Q` (`"livesheet:quit"`)
+    currently calls `Qt.quit()` immediately with no check of any kind.
+    So "ask to save on quit" needs ONE of these first, genuinely
+    different in scope:
+    1. **Prompt to export** (LaTeX/PDF) if there's unexported/changed
+       content since the last export — reuses the existing `Backend`
+       export path as-is, no new file format; "unsaved" means
+       "changed since last export."
+    2. **Build an actual native save/load file format first** (e.g. a
+       JSON dump of `lines`/each line's own state, loaded back into
+       the same in-memory model on open) — a materially bigger feature
+       (a new `Backend` method, a file-open flow, a document-dirty-
+       tracking mechanism), THEN prompt on quit against THAT.
+  - Either way needs a dirty-tracking mechanism (something currently
+    absent) — the notebook has no concept of "modified since X" at
+    all right now; every line-mutating function in `notebook.html`
+    would need to flip a flag (or an initial/current light-weight
+    content hash comparison), checked only at the `"livesheet:quit"`
+    branch in `Main.qml`'s `onNavigationRequested`, which is also
+    where a confirmation `Dialog` (same pattern as the existing export
+    dialog) would show/gate the actual `Qt.quit()` call.
+  - Routing: whichever option is chosen, this spans both domains — the
+    dirty-flag/content-hash tracking lives in `src/notebook.html`
+    (frontend), the confirmation dialog and gating the real quit call
+    lives in `src/Main.qml`/`src/backend.cpp` (backend) — likely two
+    coordinated delegations (frontend exposes a `document.title`-style
+    "is dirty" signal the QML side can read, the way `Theme`'s live
+    accent reading already bridges Qt→web; backend adds the dialog and
+    gates `Qt.quit()`), not a single one.
 
 - **General SI-prefix system for physical units — shipped 2026-11-30
   (see `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now
