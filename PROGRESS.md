@@ -3338,3 +3338,64 @@ below was verified by building (`bin/build`), running the backend tests
     after a shown curve result correctly removes both the curve widget
     and the line's `has-result` class. `bin/build`/`bin/test` clean
     (7/7).
+
+- **2026-12-05 — Fixed `Super+A` (select-all) not working.** User
+  report: "select with superkey + a key doesn't work in livesheet"
+  (clarified to mean Select All). Routed to the `debugger` subagent per
+  the manager's usual delegation convention for confirmed bugs.
+  - **Root cause: Omarchy itself, not notebook.html's own pre-existing
+    logic.** livesheet never needed its own select-all handling —
+    MathQuill's bundled `keystroke()` switch already has
+    `case"Meta-A":case"Ctrl-A":`, and a plain contentEditable line gets
+    the browser's native Ctrl+A-is-select-all for free (the "a c v x
+    stay copy/paste/cut/select-all" convention README.md already
+    documents). The actual gap: Omarchy's own global Hyprland bind
+    (`/usr/share/omarchy/default/hypr/bindings/clipboard.lua`) maps
+    `SUPER+A` to a synthetic `Ctrl+A` injected at the Wayland seat
+    *while the physical Super key is still held* — that file's own
+    comment already names the risk ("the physically held SUPER merges
+    into the injected chord at the seat"). The receiving app sees BOTH
+    `ctrlKey` and `metaKey` true at once, a shape neither MathQuill's
+    switch (only single-modifier `"Ctrl-A"`/`"Meta-A"` strings have a
+    case) nor the browser's native Ctrl+A command recognizes — both
+    silently no-op.
+  - **Fix**: a narrow ~58-line addition to `src/notebook.html`'s
+    document-level keydown listener matching exactly the merged shape
+    (`e.ctrlKey && e.metaKey && !e.shiftKey && !e.altKey`, key
+    `a`/`A` — a shape a plain Ctrl+A or Meta+A alone never produces)
+    that resolves the focused MathQuill field via the existing
+    `resolveMathField()` and calls its own public `.select()` API, or
+    otherwise walks up to the nearest `contentEditable==="true"`
+    ancestor and builds a `Range`/`Selection` over it by hand (covers
+    pending/heading/text-segment lines) — deliberately not
+    `document.execCommand('selectAll')`, which would hit the identical
+    native-command gap this fix exists to route around.
+  - **Tooling note**: `wtype` could not reproduce the real merged-chord
+    event at all (zero captured keydowns for either a synthetic
+    `Ctrl+<letter>` or `Super+<letter>`), matching Omarchy's own
+    "virtual keyboard won't do" comment. The subagent instead used
+    Hyprland's own `hl.dsp.send_key_state` primitive directly (the
+    literal mechanism Omarchy's bind itself uses) against the real
+    compiled app, and separately a direct CDP `Input.dispatchKeyEvent`
+    with `modifiers: 6` (Ctrl|Meta) to reproduce the merged shape
+    itself — both gave consistent results, confirming the gap is pure
+    JS/engine-level, not Qt-specific.
+  - **Scope note, disclosed**: the fix is deliberately narrow to `a`/`A`
+    only; Omarchy's same `clipboard.lua` also binds `SUPER+C`/`V`/`X`,
+    which could in principle hit the same merged-chord shape, but this
+    app's own copy path (`selIsCopy`) already treats `ctrlKey ||
+    metaKey` as equivalent, so it's immune by construction — paste/cut
+    under a merged chord were not tested. Flagged in
+    `.claude/agent-memory/debugger/omarchy-super-key-merged-chord-gap.md`
+    in case a similar report comes in for another letter.
+  - Independently re-verified by the manager (DevTools-Protocol CDP
+    fallback, `src/` served fresh over `python3 -m http.server`): a
+    merged `modifiers: 6` (Ctrl+Meta) keydown correctly selects a
+    MathQuill field's contents (`.mq-selection` count 1↔0 before/after);
+    the SAME merged chord correctly selects a genuine plain-prose
+    `text-segment` span's contents (`window.getSelection().toString()`
+    goes from empty to the full typed text) — confirming BOTH branches
+    of the fix, not just the MathQuill one; a plain Ctrl+A alone is
+    unaffected (still selects); a plain, unmodified `a` keystroke still
+    types the literal letter (no shadowing of ordinary typing).
+    `bin/build`/`bin/test` clean (7/7).

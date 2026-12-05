@@ -9184,6 +9184,64 @@
         return;
       }
 
+      // --- Select-all: the Ctrl+Meta "merged chord" gap ----------------
+      // A clean, single-modifier Ctrl+A OR Meta+A needs nothing here at
+      // all: MathQuill's own bundled keystroke() switch already has a
+      // `case"Meta-A":case"Ctrl-A":` (confirmed in mathquill.min.js) that
+      // selects the whole field, and a plain contenteditable line (a
+      // pending/heading line, a text segment) gets the browser's own
+      // native Ctrl+A-is-select-all for free — same as the "a c v x stay
+      // copy/paste/cut/select-all" convention documented in README.md.
+      // That's why this app has never needed its own 'a' handling.
+      //
+      // But this desktop's own global "Super+A = Select All" convention
+      // (see /usr/share/omarchy/default/hypr/bindings/clipboard.lua)
+      // works by synthesizing a Ctrl+A keydown at the Wayland seat WHILE
+      // the physical Super key is still held — that file's own comment
+      // flags the risk directly: "the physically held SUPER merges into
+      // the injected chord at the seat." Confirmed live (synthetic
+      // keydown with both ctrlKey AND metaKey set, matching that merged
+      // shape): the event MathQuill's modifier-string builder produces
+      // is "Ctrl-Meta-A", which its keystroke() switch has NO case for
+      // (only the single-modifier "Ctrl-A"/"Meta-A" strings are
+      // handled) — and separately, the SAME combined modifier state
+      // also defeats the browser's own native Ctrl+A-is-select-all
+      // command on a plain contenteditable pending/heading line
+      // (confirmed live: a bare Ctrl+A selects a line's typed text, the
+      // combined Ctrl+Meta+A selects nothing). Both are silent no-ops —
+      // exactly the user's reported "select with superkey + a key
+      // doesn't work."
+      //
+      // Fixed narrowly for exactly that merged shape (both modifiers
+      // set together, which a plain Ctrl+A or a plain Meta+A alone never
+      // produces) and only for 'a'/'A': resolve whichever of a MathQuill
+      // field or a plain contenteditable element is actually focused and
+      // perform the equivalent select-all directly, rather than
+      // generalizing to any other letter/shortcut not confirmed to hit
+      // this same gap.
+      if (e.ctrlKey && e.metaKey && !e.shiftKey && !e.altKey &&
+          (e.key === "a" || e.key === "A")) {
+        var selAllField = resolveMathField(e.target);
+        if (selAllField) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          selAllField.select();
+          return;
+        }
+        var selAllEditable = e.target;
+        while (selAllEditable && selAllEditable.contentEditable !== "true") {
+          selAllEditable = selAllEditable.parentElement;
+        }
+        if (selAllEditable) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          var selAllRange = document.createRange();
+          selAllRange.selectNodeContents(selAllEditable);
+          var selAllSel = window.getSelection();
+          selAllSel.removeAllRanges();
+          selAllSel.addRange(selAllRange);
+          return;
+        }
+      }
+
       // Nothing below this point wants to intercept a Ctrl/Cmd combo
       // (copy, paste, select-all, ...), so let those all through as-is.
       if (mod) return;

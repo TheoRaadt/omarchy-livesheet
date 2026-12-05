@@ -233,3 +233,41 @@ not generic advice. Nothing here yet; this agent is new as of
   synchronous native bridge over an async web API reaching into Qt's
   embedded view whenever one exists, rather than trusting a Promise's
   resolution as proof the effect actually happened.
+
+- 2026-12-05: "select with superkey + a key doesn't work" (Super+A /
+  select-all) traced to Omarchy itself, not to notebook.html's own JS.
+  Omarchy's global Hyprland bind (`/usr/share/omarchy/default/hypr/
+  bindings/clipboard.lua`) maps `SUPER + A` to a synthetic `Ctrl+A`
+  injected at the Wayland seat while the user's physical Super key is
+  still held — that file's own comment already flags the risk ("the
+  physically held SUPER merges into the injected chord at the seat").
+  Confirmed live: a CDP `Input.dispatchKeyEvent` with BOTH `ctrlKey`
+  and `metaKey` true (matching that merged shape) produces no
+  select-all, while either alone works fine — root cause is
+  `mathquill.min.js`'s keystroke() switch only having
+  `case"Meta-A":case"Ctrl-A"`, no case for the combined `"Ctrl-Meta-A"`
+  string its own modifier-string builder produces; the SAME shape of
+  gap independently affects the browser's native Ctrl+A-is-select-all
+  command on a plain contenteditable (pending/heading) line too.
+  Fixed narrowly in notebook.html by special-casing exactly
+  `e.ctrlKey && e.metaKey && !shift && !alt` for key 'a'/'A' (a shape
+  no single-modifier press ever produces) and calling the resolved
+  field's own public `.select()` API, or hand-building a Range/
+  Selection over the nearest contentEditable ancestor — not
+  `document.execCommand('selectAll')`, since that hits the identical
+  native-command gap this fix exists to route around. Big tooling
+  lesson: `wtype` could NOT reproduce the real merged-chord event at
+  all here — neither a synthetic `Ctrl+<letter>` nor a synthetic
+  `Super+<letter>` via wtype ever reached the running app (zero
+  captured keydowns via a document-capture-phase probe listener),
+  matching Omarchy's own "virtual keyboard won't do" comment. What DID
+  work: calling Hyprland's own `hl.dsp.send_key_state({mods="CTRL",
+  key="A", state="down"/"up"})` directly via `hyprctl dispatch` — the
+  literal primitive Omarchy's bind itself uses — against the real
+  focused app; and separately, a direct CDP `Input.dispatchKeyEvent`
+  with `modifiers: 6` (Ctrl|Meta bits) to reproduce the merged-chord
+  SHAPE itself, which gave identical results on a plain `notebook.html`
+  copy in headless Chromium and on the real `QTWEBENGINE_REMOTE_
+  DEBUGGING`-launched compiled app — confirming the gap is pure JS/
+  engine-level, not anything Qt-specific. Full writeup in
+  `.claude/agent-memory/debugger/omarchy-super-key-merged-chord-gap.md`.
