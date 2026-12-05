@@ -1290,3 +1290,99 @@ the ones below already were.
      `"y'''=f\left(x,y,y'\right)"`, no `\prime`, no wrapping — making
      the order-detection check a plain string comparison exactly as
      hoped, with zero surprises once that one fact was confirmed.
+- **2026-12-05** — Built `odesolve` Phase 2 (symbolic closed-form,
+  linear constant-coefficient, order ≤2), directly on Phase 1's own
+  AST/argument-parsing layer, per an already-fully-resolved TODO.md
+  spec. The one real design choice left genuinely open — HOW to
+  actually build the undetermined-coefficients particular solution for
+  an arbitrary polynomial×e^{kx}×cos(mx)/sin(mx) forcing term, with
+  resonance — turned out to have a much simpler implementation than
+  hand-deriving per-case derivative formulas: build a SYMBOLIC ansatz
+  tree with fresh unknown-coefficient variable names, apply the ODE's
+  own linear operator via `differentiate()` (reused completely
+  unchanged, called twice for order 2 — chain rule does all the real
+  work), then SAMPLE the resulting tree numerically at as many
+  x-values as there are unknowns (a new small `treeEvalNumeric()`) to
+  build an ordinary linear system, solved via this file's own shared
+  `gaussJordanEliminate()` primitive (the low-level one, not
+  `gaussianSolveSystem()`'s matrix-value wrapper — reusing it directly
+  for a genuinely variable-size system is a different call from the
+  ICS-solving step, which TODO.md explicitly asked to keep as direct
+  closed-form scalar algebra instead). This sidesteps ever having to
+  hand-derive "what's the derivative of x^2 e^{kx}cos(mx)" for every
+  combination — `differentiate()` already knows, and sampling instead
+  of symbolic coefficient-matching turns "extract the coefficient of
+  each basis function from an arbitrary unsimplified residual tree"
+  (genuinely hard in general) into solving a small, ordinary linear
+  system (easy, already-available machinery). Lesson: when a new
+  symbolic feature needs "solve for unknown coefficients such that a
+  symbolic expression vanishes identically," and the expression is
+  LINEAR in those unknowns, numeric sampling against a small linear
+  solve is a much simpler and more robust implementation than trying
+  to symbolically extract per-basis-function coefficients from an
+  arbitrary tree shape — especially when a numeric tree evaluator and
+  a Gauss-Jordan solver already exist in the file to reuse.
+  Internal unknown-coefficient names needed NO collision-checking
+  against `vars`/`funcs`/Phase 1's own RK4 state placeholders (unlike
+  Phase 1's `chooseOdePlaceholders()`, which very much does need that)
+  — because the new numeric evaluator (`treeEvalNumeric()`) always
+  resolves a name from its own explicit `bindings` map BEFORE ever
+  falling back to `vars`, these internal names never actually reach
+  the document's variable namespace at all. Also found one real,
+  TODO-unanticipated cosmetic gap: the complex-root case's own `α=0`
+  sub-case (exactly what the TODO's own named cross-check, `y''+y=0`,
+  produces) rendered as `\exp\left(0\right)\cdot\cos\left(x\right)`
+  instead of the clean `\cos(x)` the cross-check names, because
+  `simplifyTree()` deliberately has no `exp(0)->1` fold (correctly out
+  of its own small scope) — fixed locally in this phase's own
+  `expOf(r)` helper (`r===0` short-circuits to `numNode(1)` directly,
+  exact not approximate) rather than touching the shared
+  `simplifyTree()`, confirmed necessary and sufficient by rerunning the
+  full Node-level test suite and the live cross-check afterward. A
+  pure test-harness bug (not caught ahead of time despite reading this
+  file's own 2026-11-24 entry about it beforehand) cost one debugging
+  round-trip during live verification: typing `"e^x,"` character-by-
+  character without an explicit `Right` keystroke after the exponent
+  hit MathQuill's documented "^ doesn't auto-exit" gotcha, silently
+  typing the rest of the odesolve call INSIDE the exponent block —
+  produced a garbled expression that looked like it "did nothing" (no
+  formula, no curve, no error) rather than obviously wrong, since the
+  malformed `odesolve(...)` call simply never matched either trigger's
+  expected shape. Worth remembering: a silently-inert result (neither
+  success nor a visible error) during live verification is itself a
+  signal to inspect the field's actual `.latex()` before assuming the
+  app declined correctly — it can just as easily mean the TEST's own
+  input was malformed.
+  - **Same day, found by the manager's own independent re-verification,
+    not by this agent's own test suite**: a bare `e^x` forcing term
+    (`pow(var("e"), ...)`, what a real user's keystroke actually
+    produces) silently declined Phase 2 — falling back to Phase 1's
+    numerical curve with no visible error — specifically when
+    `evaluateLatex()` is called with an empty/bare `vars` map, as a
+    direct unit-test-style call does. Root cause: `classifyExpFactor()`
+    recognizes `pow(var("e"),...)` STRUCTURALLY regardless of `vars`
+    (classification always succeeded), but the LATER numeric-sampling
+    step (`treeEvalNumeric()`, used to build the undetermined-
+    coefficients linear system from the raw forcing-term tree) had no
+    comparable "e" fallback — it only checked `bindings` then `vars`,
+    and every REAL call path (`collectDefinitions()`, `runProgram()`,
+    ...) always seeds `vars.e = Math.E` via `freshBuiltinVars()`, so
+    this was invisible through any real keystroke. This agent's OWN
+    21-case Node test suite also missed it, for a precise, avoidable
+    reason: every exponential-forcing test case in that suite happened
+    to spell the term as `\exp(x)` (`call("exp",...)`, which
+    `treeEvalNumeric` already handled) rather than the bare `e^x` a
+    real keystroke produces (`pow(var("e"),...)`) — classification
+    supporting both spellings does NOT mean every downstream consumer
+    of the resulting tree was exercised for both. Fixed with a one-line
+    fallback in both `treeEvalConst()`'s and `treeEvalNumeric()`'s
+    `"var"` case (`vars` lookup first, so a user's own `"e:=5"`
+    redefinition still correctly overrides; `node.name === "e" ?
+    Math.E : null/throw` only as a last resort). General lesson for
+    any future symbolic-tree feature with more than one AST shape
+    representing "the same mathematical thing" (here: `pow(e,...)` vs
+    `call("exp",...)` for the same exponential) — a test suite needs
+    to exercise EVERY shape through EVERY stage of the pipeline
+    (classification AND whatever numeric/rendering step runs after),
+    not just confirm classification handles both and assume the rest
+    of the pipeline inherits that.

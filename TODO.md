@@ -11,13 +11,13 @@ to re-derive decisions already made.
 Last updated: 2026-12-05. `PageUp`/`PageDown` navigation, subscript-
 based compound names (`K_A`, `F_1`), the inline/unnamed matrix
 literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
-`odesolve` Phase 1 (numerical ODE solving, any order), and a fix for
+`odesolve` Phase 1 (numerical ODE solving, any order), a fix for
 `Super+A` (select-all) not working (an Omarchy-level merged-modifier
-chord, not a notebook.html bug) are all shipped/fixed — see
-`PROGRESS.md`. The only genuinely open item is `odesolve` Phase 2
-(symbolic closed-form, below); `## Open` otherwise holds only
-already-shipped items' documented out-of-scope boundaries, nothing
-else pending. Physical units Phase 2, the text-field line
+chord, not a notebook.html bug), and `odesolve` Phase 2 (symbolic
+closed-form, linear constant-coefficient, order ≤2) are all
+shipped/fixed, independently re-verified — see `PROGRESS.md`. `##
+Open` otherwise holds only already-shipped items' documented
+out-of-scope boundaries, nothing else pending. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -97,78 +97,19 @@ a real pass).
 See `PROGRESS.md` for all of the above in full.
 Also shipped 2026-12-05: the `F2` floating, clickable Mathcad-style
 insertion menu (10 categories, every item reusing the exact function
-its keyboard equivalent already calls), and `odesolve` Phase 1
+its keyboard equivalent already calls), `odesolve` Phase 1
 (numerical higher-order ODE solving, any order/any form, given initial
-conditions, result shown as a plotted curve) — see `PROGRESS.md` for
-both. `odesolve` Phase 2 (symbolic closed-form, linear
-constant-coefficient, order ≤2) remains designed but not yet
-implemented, below.
+conditions, result shown as a plotted curve), `odesolve` Phase 2
+(symbolic closed-form, linear constant-coefficient, order ≤2 — a
+two-tier dispatch inside `parseOdesolveCall()` that tries the closed
+form first and falls through to Phase 1's numerical path whenever it
+doesn't apply), and a fix for `Super+A` (select-all) not working. See
+`PROGRESS.md` for all of it.
 
 ## Open
 
-- **`odesolve` Phase 2 — symbolic closed-form ODE solving (linear,
-  constant-coefficient, order ≤2).** Phase 1 (numerical, any order —
-  shipped 2026-12-05, see `PROGRESS.md`) already covers "higher-order
-  differential equations" in the general numerical sense; Phase 2 adds
-  a closed-form formula result for the common textbook/engineering
-  case on top, reusing Phase 1's `rhsEquation`/`y`/`x`/`ics` argument
-  parsing (`parseOdesolveCall()`, `findAllTopLevelEquals()`,
-  `trimOuterBraces()` — all already in `src/notebook.html`).
-
-  **Phase 2 (symbolic closed-form, linear constant-coefficient, order
-  ≤2) — designed, deliberately NOT yet delegated** (do this only after
-  Phase 1 ships and is independently re-verified — keeps each
-  delegation's diff reviewable, and Phase 2 can reuse Phase 1's
-  `rhsEquation`/`y`/`x` argument-parsing groundwork once it exists):
-  - Detect "linear, constant-coefficient, order ≤2" from the SAME
-    `rhsEquation` shape Phase 1 already parses — rewritten as
-    `a*y'' + b*y' + c*y = f(x)` (order 1 is the `a=0` special case).
-    `a`/`b`/`c` must be plain numbers (not expressions involving `x`
-    or `y`) and the equation must be linear in `y`/`y'`/`y''` (no
-    `y*y'`, `y^2`, etc.) — anything failing either check is NOT a
-    silent wrong answer; it's where Phase 2 explicitly declines and
-    Phase 1's numerical path is used instead. This is the ONE place
-    the two phases need to cooperate: `odesolve` tries the Phase-2
-    symbolic path first, and only falls back to Phase 1's numerical
-    integration when Phase 2's own linearity/constant-coefficient
-    check fails — a real two-tier dispatch, not two unrelated
-    functions.
-  - **Characteristic equation**: roots of `a*r^2+b*r+c=0` via the
-    quadratic formula (order ≤2 means this never needs a general
-    polynomial root-finder — deliberately staying under that
-    threshold; see this same file's common-CAS-functions item for why
-    general polynomial root-finding was previously scoped OUT
-    entirely). Three cases by discriminant sign: distinct real roots
-    (`y_h = C1 e^{r_1 x} + C2 e^{r_2 x}`), repeated real root
-    (`y_h = (C1+C2 x) e^{rx}`), complex conjugate pair `α±βi`
-    (`y_h = e^{αx}(C1\cos(βx)+C2\sin(βx))`) — complex arithmetic is
-    used only INTERNALLY to get here (this project excludes complex
-    numbers as a user-facing value type project-wide — see
-    `matchIdentifierAt()`'s own note — but a real sinusoidal solution
-    derived FROM an internal complex-root computation is not a
-    complex-numbered result, the same way this project's own
-    `eigenvals()` restriction to symmetric matrices sidesteps a
-    similar boundary rather than crossing it).
-  - **Particular solution via undetermined coefficients**, for `f(x)`
-    recognized as one of: a polynomial, `e^{kx}`, `\cos(kx)`/`\sin(kx)`,
-    or a product of these — WITH the resonance case (multiply the
-    assumed form by `x` once, or twice for a double root, whenever it
-    already overlaps a homogeneous-solution term). This is the single
-    most delicate piece of Phase 2 — budget real test coverage for the
-    resonance case specifically, it's the easiest part to get subtly
-    wrong.
-  - Apply the initial conditions (`ics`, same shape Phase 1 uses) to
-    solve for `C1`/`C2` — a plain 2×2 (or 1×1, for order 1) linear
-    system, solvable directly without pulling in
-    `gaussianSolveSystem()`'s general machinery.
-  - Render the final `y_h+y_p` tree via `appendFormulaResult()`,
-    reusing the EXACT same symbolic-tree rendering
-    (`treeToLatex()`/`simplifyTree()`) the derivative/integral feature
-    already built — same node shapes, no new tree-rendering code.
-  - Worked cross-check example for live verification once built:
-    `y''+y=0`, `y(0)=1`, `y'(0)=0` → `y=\cos(x)` (closed form) should
-    match Phase 1's numerical curve for the same problem closely over
-    a reasonable range, within ordinary RK4 floating-point tolerance.
+`## Open` currently holds only already-shipped items' documented
+out-of-scope boundaries, nothing pending.
 
 - **General SI-prefix system for physical units — shipped 2026-11-30
   (see `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now

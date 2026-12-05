@@ -15,3 +15,4 @@
 - [Compound names via subscript](compound-names-subscript.md) — K_A/F_1/v_\beta: matchCompoundSubscriptAt(), registration-gated resolution wins over M_{i,j} indexing, matrix/function name-label plain-text display gap found not fixed
 - [F2 insertion menu](f2-insertion-menu.md) — floating clickable palette, reuse map per category, program/text-field insertChar gap found in design note, generalized pending-line fallback, inline-literal-on-empty-line nuance flagged not fixed
 - [odesolve Phase 1](odesolve-phase1-numerical-ivp.md) — numerical IVP solving any order: __odeCurve tagged value, captureRawArg missing [] tracking (found+fixed), cursorMidOdesolveCall "=" gap (found+fixed, structural not textual)
+- [odesolve Phase 2](odesolve-phase2-symbolic-closed-form.md) — symbolic closed-form, order<=2: two-tier dispatch, undetermined-coefficients-via-sampling + gaussJordanEliminate, resonance shift, exp(0) cosmetic fold, no phase-shift support for cos(kx+c)

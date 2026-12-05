@@ -2821,6 +2821,19 @@
     // only y.
     function makeOdeCurve(points) { return { __odeCurve: true, points: points }; }
     function isOdeCurveValue(v) { return v !== null && typeof v === "object" && v.__odeCurve === true; }
+    // odesolve() Phase 2 (symbolic closed-form, linear constant-
+    // coefficient, order <=2) result — a plain LaTeX string for the
+    // closed-form solution, rendered via the EXACT same
+    // appendFormulaResult()/appendFormulaResultInline() widget the
+    // derivative/integral triggers already use (see
+    // trySymbolicOdesolve() near integrate(), far below, for how this
+    // is actually built). A separate tagged kind from isOdeCurveValue
+    // above rather than reusing it, since the two need genuinely
+    // different result widgets (a plotted curve vs. a rendered
+    // formula) — same "one more parallel tagged-value/dispatch pair"
+    // pattern isOdeCurveValue's own comment describes.
+    function makeOdeFormula(latex) { return { __odeFormula: true, latex: latex }; }
+    function isOdeFormulaValue(v) { return v !== null && typeof v === "object" && v.__odeFormula === true; }
     // Same fixed-step-count convention as renderGraph()'s own
     // GRAPH_SAMPLES (defined far below, near the graph-rendering code —
     // this doesn't need to match it exactly, just the same "live,
@@ -3314,6 +3327,19 @@
 
         var placeholders = chooseOdePlaceholders(order, vars, funcs, [xName, yName]);
         var rhsSub = substituteDerivativeRefs(rhsExprRaw, yName, placeholders);
+
+        // Phase 2 (symbolic closed-form, linear constant-coefficient,
+        // order <=2) is tried FIRST, reusing the exact rhsSub/
+        // placeholders/icsVal this Phase-1 parsing just built — see
+        // trySymbolicOdesolve() (near integrate(), far below, same
+        // "symbolic calculus" section the derivative/integral triggers
+        // live in) for the actual two-tier dispatch this implements.
+        // A null return means Phase 2 declined (not linear/constant-
+        // coefficient, order >2, or an unrecognized forcing function) —
+        // falls through to Phase 1's unconditional numerical RK4 path
+        // below exactly as it always ran before Phase 2 existed.
+        var symbolicLatex = trySymbolicOdesolve(order, xName, rhsSub, placeholders, icsVal, vars, funcs);
+        if (symbolicLatex !== null) return makeOdeFormula(symbolicLatex);
 
         // Classic order-agnostic state-space reduction: state[k] is
         // y^(k) (k=0..order-1); dState[k]/dx = state[k+1] for k<order-1,
@@ -5483,6 +5509,556 @@
       throw new Error("integration: unsupported expression form");
     }
 
+    // --- odesolve() Phase 2: symbolic closed-form ODE solving --------
+    //
+    // TODO.md's "linear, constant-coefficient, order <=2" case, tried
+    // FIRST by parseOdesolveCall() (see its own call site, near where
+    // Phase 1's rhsSub/placeholders/icsVal are built) before Phase 1's
+    // unconditional numerical RK4 path runs. Reuses every piece of the
+    // AST layer above exactly as-is (parseLatexToTree(), containsVar(),
+    // linearCoeffs(), numericExpValue(), differentiate(), simplifyTree(),
+    // treeToLatex(), node constructors) plus Phase 1's own
+    // substituteDerivativeRefs()/chooseOdePlaceholders() output (passed
+    // in already computed) — this section is purely new functions
+    // layered on top, same additive posture as the integration section
+    // above. Declines (returns null, triggering Phase 1's numerical
+    // fallback) rather than guesses wherever a check fails — never a
+    // silently wrong closed form.
+
+    // Is `node` a plain, evaluable constant — a literal number, or a
+    // reference to some OTHER already-bound document variable (NOT
+    // `xName`/a placeholder, both of which are deliberately absent from
+    // `vars`) — recursively through +-*/^(neg)? Returns a plain JS
+    // number, or null if `node` can't be reduced to one (it references
+    // `xName`, a placeholder, or an unevaluable call). Used everywhere
+    // Phase 2 needs to confirm a coefficient is truly constant, not
+    // just "doesn't look like it mentions x" — e.g. a coefficient that
+    // itself depends on a yet-undefined name correctly declines rather
+    // than silently treating it as some arbitrary value.
+    //
+    // "e" is special-cased to Math.E AFTER the `vars` lookup (not
+    // instead of it) — every REAL call path into evaluateLatex()
+    // (collectDefinitions(), runProgram(), ...) seeds `vars.e =
+    // Math.E` via freshBuiltinVars() before this ever runs, same as
+    // any other document variable, and a user's own earlier "e:=5"
+    // line correctly overrides it there exactly like any other
+    // built-in default. This fallback only matters for a caller that
+    // builds its own bare `vars` object without that seeding (a direct
+    // evaluateLatex()/treeEvalConst() call, as in a unit test) — found
+    // during the manager's own independent re-verification of this
+    // phase (2026-12-05): classifyExpFactor()/classifyMonomial()
+    // already recognize a typed "e^x" STRUCTURALLY regardless of
+    // `vars` (pow(var("e"), ...) is a fixed shape), but without this
+    // fallback the later numeric sampling step would silently fail to
+    // RESOLVE that same "e" if `vars.e` happened to be absent, making
+    // Phase 2 decline (fall back to Phase 1's numerical curve) with no
+    // visible error — never wrong in the running app (vars.e is always
+    // seeded there), but fragile for exactly this reason outside it.
+    function treeEvalConst(node, vars) {
+      switch (node.type) {
+        case "num": return node.value;
+        case "var": {
+          if (vars.hasOwnProperty(node.name) && typeof vars[node.name] === "number") return vars[node.name];
+          return node.name === "e" ? Math.E : null;
+        }
+        case "neg": { var a = treeEvalConst(node.arg, vars); return a === null ? null : -a; }
+        case "add": { var l = treeEvalConst(node.left, vars), r = treeEvalConst(node.right, vars); return (l === null || r === null) ? null : l + r; }
+        case "sub": { var l2 = treeEvalConst(node.left, vars), r2 = treeEvalConst(node.right, vars); return (l2 === null || r2 === null) ? null : l2 - r2; }
+        case "mul": { var l3 = treeEvalConst(node.left, vars), r3 = treeEvalConst(node.right, vars); return (l3 === null || r3 === null) ? null : l3 * r3; }
+        case "div": { var l4 = treeEvalConst(node.left, vars), r4 = treeEvalConst(node.right, vars); return (l4 === null || r4 === null || r4 === 0) ? null : l4 / r4; }
+        case "pow": { var b = treeEvalConst(node.base, vars), e = treeEvalConst(node.exp, vars); return (b === null || e === null) ? null : Math.pow(b, e); }
+      }
+      return null; // "call": never treated as a plain constant here
+    }
+    // Polynomial-coefficient arithmetic: arrays [c0, c1, ..., cd] mean
+    // c0 + c1*t + ... + cd*t^d. Standard convolution (multiplication)
+    // and pointwise pad-and-combine (addition/subtraction).
+    function polyConvolve(a, b) {
+      var r = new Array(a.length + b.length - 1);
+      for (var i = 0; i < r.length; i++) r[i] = 0;
+      for (var i2 = 0; i2 < a.length; i2++) for (var j = 0; j < b.length; j++) r[i2 + j] += a[i2] * b[j];
+      return r;
+    }
+    function polyPad(a, b, combine) {
+      var n = Math.max(a.length, b.length), r = new Array(n);
+      for (var i = 0; i < n; i++) r[i] = combine(a[i] || 0, b[i] || 0);
+      return r;
+    }
+    // Is `node` a pure polynomial in `xName` (every other name a plain
+    // constant, per treeEvalConst() above)? Returns its coefficient
+    // array, or null if it isn't — e.g. a division whose denominator
+    // involves `xName`, a non-integer/negative power, or any call
+    // (sin/cos/exp/...) all correctly decline, leaving those forms for
+    // classifyMonomial() below to recognize as a DIFFERENT kind of
+    // factor instead.
+    function polyCoeffsOf(node, xName, vars) {
+      switch (node.type) {
+        case "num": return [node.value];
+        case "var": {
+          if (node.name === xName) return [0, 1];
+          var v = treeEvalConst(node, vars);
+          return v === null ? null : [v];
+        }
+        case "neg": {
+          var a = polyCoeffsOf(node.arg, xName, vars);
+          return a === null ? null : a.map(function (c) { return -c; });
+        }
+        case "add": {
+          var l = polyCoeffsOf(node.left, xName, vars), r = polyCoeffsOf(node.right, xName, vars);
+          return (l === null || r === null) ? null : polyPad(l, r, function (x, y) { return x + y; });
+        }
+        case "sub": {
+          var l2 = polyCoeffsOf(node.left, xName, vars), r2 = polyCoeffsOf(node.right, xName, vars);
+          return (l2 === null || r2 === null) ? null : polyPad(l2, r2, function (x, y) { return x - y; });
+        }
+        case "mul": {
+          var l3 = polyCoeffsOf(node.left, xName, vars), r3 = polyCoeffsOf(node.right, xName, vars);
+          return (l3 === null || r3 === null) ? null : polyConvolve(l3, r3);
+        }
+        case "div": {
+          var l4 = polyCoeffsOf(node.left, xName, vars), denom = treeEvalConst(node.right, vars);
+          return (l4 === null || denom === null || denom === 0) ? null : l4.map(function (c) { return c / denom; });
+        }
+        case "pow": {
+          var n = numericExpValue(node.exp);
+          if (n === null || !isFinite(n) || n < 0 || Math.floor(n) !== n) return null;
+          var base = polyCoeffsOf(node.base, xName, vars);
+          if (base === null) return null;
+          var result = [1];
+          for (var i = 0; i < n; i++) result = polyConvolve(result, base);
+          return result;
+        }
+      }
+      return null; // "call": never a plain polynomial
+    }
+    // Recognizes `argNode` as k*xName+c (k/c plain constants, via
+    // linearCoeffs()+treeEvalConst()) and returns the exp(k*x+c) factor
+    // it represents: {poly:[e^c], expK:k, trig:null} — the constant
+    // offset c folds into a plain numeric SCALE on the poly part (e^c
+    // is just a number), so e.g. "e^{2x+1}" is handled exactly like
+    // "e^{2x}" times a scalar, no separate offset-tracking needed
+    // downstream. Shared by both the pow(e, ...) and call("exp", ...)
+    // spellings — MathQuill/this file's own parseAtomT() treats "e" as
+    // an ordinary identifier, not a recognized constant (same note
+    // differentiate()'s own exponential rule already documents), so
+    // both really do occur from real typed input.
+    function classifyExpFactor(argNode, xName, vars) {
+      var lc = linearCoeffs(argNode, xName);
+      if (!lc) return null;
+      var aVal = treeEvalConst(lc.a, vars), bVal = treeEvalConst(lc.b, vars);
+      if (aVal === null || bVal === null) return null;
+      return { poly: [Math.exp(bVal)], expK: aVal, trig: null };
+    }
+    // Recognizes `argNode` as k*xName (a STRICT linear form, zero
+    // constant offset — cos(kx+c)/sin(kx+c) with c!=0 would need a
+    // phase-shift expansion into a cos/sin pair, deliberately out of
+    // scope for this phase, so declines rather than guesses) and
+    // returns the resulting trig factor. k===0 degenerates to a plain
+    // constant (cos(0)=1 folds to the constant poly [1]; sin(0)=0 makes
+    // the WHOLE factor identically zero, poly [0]) rather than a
+    // "trig" factor at all — consistent with classifyMonomial()'s own
+    // "at most one trig factor per term" rule never seeing a spurious
+    // k=0 entry.
+    function classifyTrigFactor(fn, argNode, xName, vars) {
+      var lc = linearCoeffs(argNode, xName);
+      if (!lc) return null;
+      var aVal = treeEvalConst(lc.a, vars), bVal = treeEvalConst(lc.b, vars);
+      if (aVal === null || bVal === null || Math.abs(bVal) > 1e-9) return null;
+      if (Math.abs(aVal) < 1e-12) return { poly: [fn === "cos" ? 1 : 0], expK: 0, trig: null };
+      return { poly: [1], expK: 0, trig: { m: aVal, fn: fn } };
+    }
+    // Classifies one atomic multiplicative term of a forcing function
+    // f(x) (one of fTerms below, already split off the top-level +/-
+    // chain by collectAddTerms()) into the "undetermined coefficients"
+    // basis TODO.md names: a polynomial-in-x envelope (`poly`, a
+    // coefficient array) times an optional e^{kx} envelope (`expK`,
+    // 0 when absent) times an optional single cos(mx)/sin(mx) envelope
+    // (`trig`, null when absent) — e.g. "3x^2e^{2x}\cos(x)" classifies
+    // as {poly:[0,0,3], expK:2, trig:{m:1,fn:"cos"}}. Tries the fast
+    // "whole node is a pure polynomial" path first (polyCoeffsOf()
+    // above); only decomposes structurally (mul/div/neg/pow/call) when
+    // that fails, i.e. only when an exp/trig factor is genuinely
+    // present somewhere. A product of TWO trig factors (cos*sin,
+    // cos*cos, ...) declines (null) — that needs a product-to-sum
+    // expansion this phase doesn't implement, per TODO.md's named
+    // scope. Returns null for anything else unrecognized (tan/ln/log,
+    // division by something involving x, a non-"e" numeric base raised
+    // to a variable power, ...) — the caller (trySymbolicOdesolve())
+    // treats null as "decline the whole symbolic attempt", never a
+    // partial/guessed answer.
+    function classifyMonomial(node, xName, vars) {
+      var poly = polyCoeffsOf(node, xName, vars);
+      if (poly !== null) return { poly: poly, expK: 0, trig: null };
+      switch (node.type) {
+        case "neg": {
+          var inner = classifyMonomial(node.arg, xName, vars);
+          return inner === null ? null : { poly: inner.poly.map(function (c) { return -c; }), expK: inner.expK, trig: inner.trig };
+        }
+        case "mul": {
+          var l = classifyMonomial(node.left, xName, vars), r = classifyMonomial(node.right, xName, vars);
+          if (l === null || r === null) return null;
+          if (l.trig && r.trig) return null; // product of two trig factors: out of scope
+          return { poly: polyConvolve(l.poly, r.poly), expK: l.expK + r.expK, trig: l.trig || r.trig };
+        }
+        case "div": {
+          var l2 = classifyMonomial(node.left, xName, vars), denom = treeEvalConst(node.right, vars);
+          if (l2 === null || denom === null || denom === 0) return null;
+          return { poly: l2.poly.map(function (c) { return c / denom; }), expK: l2.expK, trig: l2.trig };
+        }
+        case "pow":
+          if (node.base.type === "var" && node.base.name === "e") return classifyExpFactor(node.exp, xName, vars);
+          return null;
+        case "call":
+          if (node.name === "exp") return classifyExpFactor(node.arg, xName, vars);
+          if (node.name === "cos" || node.name === "sin") return classifyTrigFactor(node.name, node.arg, xName, vars);
+          return null;
+      }
+      return null;
+    }
+    // Flattens a tree into a flat list of signed ADDITIVE terms (each
+    // {sign, node} with node itself never an add/sub/neg — those are
+    // exactly what this recurses through) — the "split the equation
+    // into its own summands" step both the placeholder-coefficient scan
+    // and the forcing-function classification below need. Structurally
+    // identical to this file's own integration-section mulPullConst()/
+    // linearCoeffs() style of recursing through add/sub/neg, just
+    // collecting into a list instead of folding into {a,b}.
+    function collectAddTerms(node, sign, out) {
+      if (node.type === "add") { collectAddTerms(node.left, sign, out); collectAddTerms(node.right, sign, out); return; }
+      if (node.type === "sub") { collectAddTerms(node.left, sign, out); collectAddTerms(node.right, -sign, out); return; }
+      if (node.type === "neg") { collectAddTerms(node.arg, -sign, out); return; }
+      out.push({ sign: sign, node: node });
+    }
+    // How many times does the forcing envelope (expK, trig) coincide
+    // with a root of the ODE's own characteristic equation (rootsInfo,
+    // built by trySymbolicOdesolve() below)? This is the resonance
+    // shift `s` — the particular-solution ansatz is multiplied by x^s
+    // — TODO.md's own named "most delicate piece". A real envelope
+    // (trig null) can only resonate against a REAL root (never the
+    // complex-pair case, where no root is real at all); a trig/complex
+    // envelope (k +- mi) can only resonate against the complex-pair
+    // case, and only with multiplicity 1 (order <=2 means a complex
+    // pair is never repeated).
+    function odeResonanceShift(expK, trig, rootsInfo) {
+      var EPS = 1e-7;
+      if (!trig) {
+        if (rootsInfo.kind === "order1") return Math.abs(rootsInfo.r - expK) < EPS ? 1 : 0;
+        if (rootsInfo.kind === "real2") {
+          var m = 0;
+          if (Math.abs(rootsInfo.r1 - expK) < EPS) m++;
+          if (Math.abs(rootsInfo.r2 - expK) < EPS) m++;
+          return m;
+        }
+        if (rootsInfo.kind === "repeated") return Math.abs(rootsInfo.r - expK) < EPS ? 2 : 0;
+        return 0; // complex: a real forcing frequency can't match a genuinely complex root pair
+      }
+      if (rootsInfo.kind === "complex") {
+        return (Math.abs(rootsInfo.alpha - expK) < EPS && Math.abs(rootsInfo.beta - Math.abs(trig.m)) < EPS) ? 1 : 0;
+      }
+      return 0; // a real-root case can't resonate with a genuinely complex (trig) forcing frequency
+    }
+    // Builds Sum_i names[i]*x^(startPower+i) as a tree — the unknown-
+    // coefficient polynomial envelope (shifted up by the resonance
+    // start power) used by solveParticularForGroup() below, for both
+    // the "plain" (U) and, when a trig envelope is present, "sin-
+    // paired" (V) unknown sets.
+    function buildWeightedPolyTree(names, xName, startPower) {
+      var terms = [];
+      for (var i = 0; i < names.length; i++) {
+        var p = startPower + i;
+        var xPow = p === 0 ? null : (p === 1 ? varNode(xName) : powNode(varNode(xName), numNode(p)));
+        terms.push(xPow === null ? varNode(names[i]) : mulNode(varNode(names[i]), xPow));
+      }
+      var acc = terms[0];
+      for (var j = 1; j < terms.length; j++) acc = addNode(acc, terms[j]);
+      return acc;
+    }
+    // A plain numeric tree evaluator — unlike evaluateLatex() (which
+    // parses LaTeX text) or treeEvalConst() above (which only ever
+    // succeeds on an x/placeholder-free constant), this evaluates an
+    // already-built TREE at an explicit numeric point, with `bindings`
+    // (x, and this function's own unknown-coefficient names) checked
+    // BEFORE falling back to `vars` (so document-level definitions are
+    // still visible to a forcing function that references one, the
+    // same way treeEvalConst() above allows), and "e" (Math.E) checked
+    // as a last resort after THAT — see treeEvalConst()'s own comment
+    // on why this fallback exists and why it's safely ordered last.
+    // Only sin/cos/exp are handled for "call" — the only three this
+    // phase's own classifyMonomial()/the trees this function is ever
+    // asked to evaluate can contain (see this section's header comment
+    // on scope); anything else throws, caught by
+    // trySymbolicOdesolve()'s own top-level try/catch same as any
+    // other decline.
+    function treeEvalNumeric(node, bindings, vars) {
+      switch (node.type) {
+        case "num": return node.value;
+        case "var":
+          if (bindings.hasOwnProperty(node.name)) return bindings[node.name];
+          if (vars.hasOwnProperty(node.name) && typeof vars[node.name] === "number") return vars[node.name];
+          if (node.name === "e") return Math.E;
+          throw new Error("odesolve: unresolved symbol " + node.name);
+        case "neg": return -treeEvalNumeric(node.arg, bindings, vars);
+        case "add": return treeEvalNumeric(node.left, bindings, vars) + treeEvalNumeric(node.right, bindings, vars);
+        case "sub": return treeEvalNumeric(node.left, bindings, vars) - treeEvalNumeric(node.right, bindings, vars);
+        case "mul": return treeEvalNumeric(node.left, bindings, vars) * treeEvalNumeric(node.right, bindings, vars);
+        case "div": return treeEvalNumeric(node.left, bindings, vars) / treeEvalNumeric(node.right, bindings, vars);
+        case "pow": return Math.pow(treeEvalNumeric(node.base, bindings, vars), treeEvalNumeric(node.exp, bindings, vars));
+        case "call": {
+          var a = treeEvalNumeric(node.arg, bindings, vars);
+          if (node.name === "sin") return Math.sin(a);
+          if (node.name === "cos") return Math.cos(a);
+          if (node.name === "exp") return Math.exp(a);
+          throw new Error("odesolve: cannot numerically evaluate \\" + node.name);
+        }
+      }
+      throw new Error("odesolve: cannot numerically evaluate expression");
+    }
+    // Replaces every var node whose name is a key of `map` with the
+    // corresponding plain number (numNode) — used once a group's
+    // undetermined coefficients have been solved for, to turn the
+    // still-symbolic ansatz tree (unknown coefficient names + xName)
+    // into a fully numeric-coefficient result tree ready for
+    // simplifyTree()/treeToLatex().
+    function substituteNumericVars(node, map) {
+      switch (node.type) {
+        case "num": return node;
+        case "var": return map.hasOwnProperty(node.name) ? numNode(map[node.name]) : node;
+        case "neg": return negNode(substituteNumericVars(node.arg, map));
+        case "add": return addNode(substituteNumericVars(node.left, map), substituteNumericVars(node.right, map));
+        case "sub": return subNode(substituteNumericVars(node.left, map), substituteNumericVars(node.right, map));
+        case "mul": return mulNode(substituteNumericVars(node.left, map), substituteNumericVars(node.right, map));
+        case "div": return divNode(substituteNumericVars(node.left, map), substituteNumericVars(node.right, map));
+        case "pow": return powNode(substituteNumericVars(node.base, map), substituteNumericVars(node.exp, map));
+        case "call": return callNode(node.name, substituteNumericVars(node.arg, map));
+      }
+      return node;
+    }
+    // Monotonically-increasing counter for fresh internal unknown-
+    // coefficient names (see solveParticularForGroup() below) — these
+    // never need collision-checking against vars/funcs/placeholders
+    // the way odesolve's own RK4 state placeholders do (chooseOdePlaceholders()),
+    // because they NEVER escape into anything that resolves a name
+    // through `vars`/`funcs` at all: treeEvalNumeric() above always
+    // checks `bindings` (which always supplies every one of these
+    // names explicitly) before ever falling back to `vars`. A plain
+    // incrementing counter is all that's needed to keep them distinct
+    // from each other across groups.
+    var odeUnknownCounter = 0;
+    // Solves one forcing-function "envelope group" (grp: {expK, trig,
+    // maxDegree, rawNodes} — see trySymbolicOdesolve() below for how
+    // groups are built) for its own particular solution, via the
+    // method of undetermined coefficients implemented as a small
+    // numeric linear solve rather than hand-derived per-case derivative
+    // formulas: build a symbolic ansatz (unknown coefficients times the
+    // group's own x^s..x^(s+d) envelope, times e^{kx}/cos(mx)+sin(mx)
+    // as applicable), apply the ODE's own linear operator L to it via
+    // differentiate() (reused exactly as-is — L[ansatz] is just two
+    // chain-ruled derivatives and a linear combination, no new
+    // differentiation logic needed), then sample L[ansatz] and the
+    // group's own raw forcing tree at as many x-values as there are
+    // unknowns to read off the (always well-defined, by the standard
+    // undetermined-coefficients theorem once `s` is correct) linear
+    // system satisfying "L[ansatz] == f(x) for every x" — reusing the
+    // file's own shared gaussJordanEliminate() primitive for that
+    // solve, exactly the kind of "pulling in general machinery" the
+    // ics-solving step below this function deliberately avoids, but
+    // appropriate here since this system's size genuinely varies with
+    // the forcing function's own polynomial degree (not a fixed 2x2).
+    function solveParticularForGroup(grp, order, b1OrR, c0, xName, vars) {
+      var s = grp.shift, uNames = [], i;
+      for (i = 0; i <= grp.maxDegree; i++) uNames.push("__odeU" + (odeUnknownCounter++));
+      var polyU = buildWeightedPolyTree(uNames, xName, s);
+      var ansatz, vNames = null;
+      if (grp.trig) {
+        vNames = [];
+        for (i = 0; i <= grp.maxDegree; i++) vNames.push("__odeV" + (odeUnknownCounter++));
+        var polyV = buildWeightedPolyTree(vNames, xName, s);
+        var arg = mulNode(numNode(grp.trig.m), varNode(xName));
+        var trigSum = addNode(mulNode(polyU, callNode("cos", arg)), mulNode(polyV, callNode("sin", arg)));
+        ansatz = grp.expK === 0 ? trigSum : mulNode(trigSum, callNode("exp", mulNode(numNode(grp.expK), varNode(xName))));
+      } else {
+        ansatz = grp.expK === 0 ? polyU : mulNode(polyU, callNode("exp", mulNode(numNode(grp.expK), varNode(xName))));
+      }
+      var allNames = vNames ? uNames.concat(vNames) : uNames.slice();
+      var yp1 = differentiate(ansatz, xName);
+      var Ltree;
+      if (order === 2) {
+        var yp2 = differentiate(yp1, xName);
+        Ltree = subNode(subNode(yp2, mulNode(numNode(b1OrR), yp1)), mulNode(numNode(c0), ansatz));
+      } else {
+        Ltree = subNode(yp1, mulNode(numNode(b1OrR), ansatz));
+      }
+      var fRawTree = grp.rawNodes[0];
+      for (i = 1; i < grp.rawNodes.length; i++) fRawTree = addNode(fRawTree, grp.rawNodes[i]);
+      var M = allNames.length, aug = [];
+      for (var j = 0; j < M; j++) {
+        var xv = j, row = [], k;
+        for (k = 0; k < M; k++) {
+          var bindings = {};
+          bindings[xName] = xv;
+          for (var k2 = 0; k2 < M; k2++) bindings[allNames[k2]] = (k2 === k) ? 1 : 0;
+          row.push(treeEvalNumeric(Ltree, bindings, vars));
+        }
+        var xBindOnly = {};
+        xBindOnly[xName] = xv;
+        row.push(treeEvalNumeric(fRawTree, xBindOnly, vars));
+        aug.push(row);
+      }
+      gaussJordanEliminate(aug, M, M + 1);
+      var map = {};
+      for (i = 0; i < M; i++) map[allNames[i]] = aug[i][M];
+      return simplifyTree(substituteNumericVars(ansatz, map));
+    }
+    // The Phase 2 entry point — see this section's header comment.
+    // Returns the final closed-form solution as a LaTeX string, or
+    // null to decline (Phase 1's numerical RK4 path runs instead).
+    // Wrapped in one top-level try/catch: ANY failure anywhere in this
+    // detection/solve pipeline — a thrown error from linearCoeffs()/
+    // treeEvalConst() returning null where required, a singular
+    // undetermined-coefficients system, a NaN/Infinity ICs solve, ...
+    // — means "decline", never a partially-built or guessed result.
+    function trySymbolicOdesolve(order, xName, rhsSub, placeholders, icsVal, vars, funcs) {
+      if (order !== 1 && order !== 2) return null; // TODO.md's own order <=2 scope boundary
+      try {
+        var tree = simplifyTree(parseLatexToTree(rhsSub));
+        var terms = [];
+        collectAddTerms(tree, 1, terms);
+
+        // Classify every additive term of the RHS as either a constant
+        // multiple of one of this ODE's own state placeholders (y,
+        // y', ...) or a piece of the forcing function f(x) — anything
+        // that mixes two placeholders in one term, or whose
+        // placeholder coefficient isn't reducible to a plain number
+        // (treeEvalConst() above), is NOT linear/constant-coefficient:
+        // decline immediately.
+        var coeffSum = [0, 0], fTerms = [];
+        for (var ti = 0; ti < terms.length; ti++) {
+          var term = terms[ti], matchedK = -1;
+          for (var pk = 0; pk < order; pk++) {
+            if (containsVar(term.node, placeholders[pk])) {
+              if (matchedK !== -1) return null; // two placeholders in one term: nonlinear
+              matchedK = pk;
+            }
+          }
+          if (matchedK === -1) { fTerms.push(term); continue; }
+          var lc = linearCoeffs(term.node, placeholders[matchedK]);
+          if (!lc) return null;
+          var bVal = treeEvalConst(simplifyTree(lc.b), vars);
+          if (bVal === null || Math.abs(bVal) > 1e-9) return null;
+          var aVal = treeEvalConst(simplifyTree(lc.a), vars);
+          if (aVal === null) return null;
+          coeffSum[matchedK] += term.sign * aVal;
+        }
+
+        // Characteristic equation, via the quadratic formula for
+        // order 2 (order 1's "root" is just coeffSum[0] directly — see
+        // this function's own y'=k*y+f(x) framing). TODO.md's three
+        // cases, by discriminant sign.
+        var rootsInfo, b1OrR, c0;
+        if (order === 1) {
+          rootsInfo = { kind: "order1", r: coeffSum[0] };
+          b1OrR = coeffSum[0]; c0 = 0;
+        } else {
+          var b1 = coeffSum[1], cc0 = coeffSum[0];
+          var D = b1 * b1 + 4 * cc0;
+          if (D > 1e-9) {
+            var sq = Math.sqrt(D);
+            rootsInfo = { kind: "real2", r1: (b1 + sq) / 2, r2: (b1 - sq) / 2 };
+          } else if (D < -1e-9) {
+            rootsInfo = { kind: "complex", alpha: b1 / 2, beta: Math.sqrt(-D) / 2 };
+          } else {
+            rootsInfo = { kind: "repeated", r: b1 / 2 };
+          }
+          b1OrR = b1; c0 = cc0;
+        }
+
+        // Particular solution: group f(x)'s own additive terms by
+        // their exp/trig "envelope" (classifyMonomial() above) and
+        // solve each group independently (superposition — valid since
+        // the ODE is linear), then sum. An empty fTerms list (a purely
+        // homogeneous ODE, f(x) identically 0) skips this whole step.
+        var groups = [], groupIndex = {};
+        for (var fi = 0; fi < fTerms.length; fi++) {
+          var fterm = fTerms[fi];
+          var cls = classifyMonomial(fterm.node, xName, vars);
+          if (cls === null) return null;
+          var key = cls.expK.toFixed(9) + "|" + (cls.trig ? cls.trig.fn + ":" + cls.trig.m.toFixed(9) : "none");
+          var g = groupIndex[key];
+          if (!g) { g = { expK: cls.expK, trig: cls.trig, maxDegree: -1, rawNodes: [] }; groupIndex[key] = g; groups.push(g); }
+          if (cls.poly.length - 1 > g.maxDegree) g.maxDegree = cls.poly.length - 1;
+          g.rawNodes.push(fterm.sign < 0 ? negNode(fterm.node) : fterm.node);
+        }
+        var yP = numNode(0);
+        for (var gi = 0; gi < groups.length; gi++) {
+          var grp = groups[gi];
+          grp.shift = odeResonanceShift(grp.expK, grp.trig, rootsInfo);
+          yP = addNode(yP, solveParticularForGroup(grp, order, b1OrR, c0, xName, vars));
+        }
+        yP = simplifyTree(yP);
+
+        // Apply the initial conditions to solve for the homogeneous
+        // solution's own C1/C2 — plain scalar algebra per root case
+        // (TODO.md: "solvable directly without pulling in
+        // gaussianSolveSystem()'s general machinery"), derived by
+        // substituting y_h+y_p (and, for order 2, its derivative) into
+        // y(x0)=y0 [, y'(x0)=y0'] and solving by hand for each of the
+        // three root-case shapes.
+        var x0 = icsVal[0], y0 = icsVal[1];
+        var xBind = {}; xBind[xName] = x0;
+        var yp0 = treeEvalNumeric(yP, xBind, vars);
+        var ypPrime0 = order === 2 ? treeEvalNumeric(simplifyTree(differentiate(yP, xName)), xBind, vars) : 0;
+        var Y0 = y0 - yp0;
+        var Y0p = order === 2 ? icsVal[2] - ypPrime0 : 0;
+
+        // e^{r*x} as a tree, with the r===0 case folded directly to
+        // the literal constant 1 (exactly, not an approximation) —
+        // simplifyTree() has no "exp(0) -> 1" fold of its own (out of
+        // its deliberately small scope), so without this a trivial
+        // r=0 root (e.g. the complex-pair case with alpha=0, exactly
+        // this phase's own required y''+y=0 cross-check) would render
+        // as the correct but needlessly noisy "\exp\left(0\right)
+        // \cdot \cos\left(x\right)" instead of the clean "\cos(x)"
+        // TODO.md's own cross-check names.
+        function expOf(r) { return r === 0 ? numNode(1) : callNode("exp", mulNode(numNode(r), varNode(xName))); }
+        var yH, C1, C2;
+        if (order === 1) {
+          var r = rootsInfo.r;
+          C1 = Y0 * Math.exp(-r * x0);
+          yH = mulNode(numNode(C1), expOf(r));
+        } else if (rootsInfo.kind === "real2") {
+          var r1 = rootsInfo.r1, r2 = rootsInfo.r2;
+          var E1 = Math.exp(r1 * x0), E2 = Math.exp(r2 * x0);
+          var det = E1 * E2 * (r2 - r1);
+          if (Math.abs(det) < 1e-12) return null;
+          C1 = E2 * (Y0 * r2 - Y0p) / det;
+          C2 = E1 * (Y0p - Y0 * r1) / det;
+          yH = addNode(mulNode(numNode(C1), expOf(r1)), mulNode(numNode(C2), expOf(r2)));
+        } else if (rootsInfo.kind === "repeated") {
+          var rr = rootsInfo.r, E = Math.exp(rr * x0);
+          var P0 = Y0 / E, P1 = Y0p / E;
+          C2 = P1 - rr * P0;
+          C1 = P0 - C2 * x0;
+          yH = mulNode(addNode(numNode(C1), mulNode(numNode(C2), varNode(xName))), expOf(rr));
+        } else { // complex
+          var alpha = rootsInfo.alpha, beta = rootsInfo.beta;
+          var Ec = Math.exp(alpha * x0), Cb = Math.cos(beta * x0), Sb = Math.sin(beta * x0);
+          var Q0 = Y0 / Ec, Q1 = Y0p / Ec;
+          var Q2 = (Q1 - alpha * Q0) / beta;
+          C1 = Cb * Q0 - Sb * Q2;
+          C2 = Sb * Q0 + Cb * Q2;
+          yH = mulNode(expOf(alpha), addNode(
+            mulNode(numNode(C1), callNode("cos", mulNode(numNode(beta), varNode(xName)))),
+            mulNode(numNode(C2), callNode("sin", mulNode(numNode(beta), varNode(xName))))
+          ));
+        }
+        if (!isFinite(yp0) || !isFinite(ypPrime0) || !isFinite(C1) || (C2 !== undefined && !isFinite(C2))) return null;
+
+        return treeToLatex(simplifyTree(addNode(yH, yP)));
+      } catch (e) {
+        return null;
+      }
+    }
+
     // The user-facing trigger. Ctrl+Shift+I (see the keydown handler
     // below) inserts "\int" followed immediately by an auto-paired "("
     // — confirmed live (headless Chromium over the DevTools Protocol,
@@ -5696,6 +6272,10 @@
         // item) — a solved curve, same tagged-value dispatch pattern as
         // the matrix/quantity branches just above.
         else if (isOdeCurveValue(result)) appendCurveResult(line, result.points);
+        // odesolve() Phase 2 (symbolic closed-form) — a rendered
+        // formula, same widget/dispatch as the derivative/integral
+        // triggers' own appendFormulaResult() call.
+        else if (isOdeFormulaValue(result)) appendFormulaResult(line, result.latex);
         else line.mathField.typedText(formatNumber(result));
       } catch (e) { appendErrorResult(line, errorMessageOf(e)); }
     }
@@ -5744,6 +6324,7 @@
         if (isMatrixValue(result)) appendMatrixResultInline(seg, result.rows);
         else if (isQuantityValue(result)) appendQuantityResultInline(seg, result);
         else if (isOdeCurveValue(result)) appendCurveResultInline(seg, result.points);
+        else if (isOdeFormulaValue(result)) appendFormulaResultInline(seg, result.latex);
         else seg.field.typedText(formatNumber(result));
       } catch (e) { appendErrorResultInline(seg, errorMessageOf(e)); }
     }
@@ -7229,6 +7810,7 @@
         // reasoning as the matrix branch above (a bare program whose
         // last statement happens to be an odesolve() call).
         else if (isOdeCurveValue(result)) appendCurveResult(progLine, result.points);
+        else if (isOdeFormulaValue(result)) appendFormulaResult(progLine, result.latex);
         else triggerField.typedText(formatNumber(result));
       } catch (e) { appendErrorResult(progLine, errorMessageOf(e)); }
     }

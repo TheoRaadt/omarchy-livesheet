@@ -3399,3 +3399,100 @@ below was verified by building (`bin/build`), running the backend tests
     unaffected (still selects); a plain, unmodified `a` keystroke still
     types the literal letter (no shadowing of ordinary typing).
     `bin/build`/`bin/test` clean (7/7).
+
+- **2026-12-05 — Shipped `odesolve()` Phase 2 (symbolic closed-form,
+  linear constant-coefficient, order ≤2).** Completes `odesolve`'s
+  "higher-order differential equations" item — Phase 1 (numerical, any
+  order) shipped earlier the same day; this phase adds a closed-form
+  formula result for the common textbook/engineering case on top,
+  reusing Phase 1's `rhsEquation`/`y`/`x`/`ics` parsing. Design was
+  fully resolved by the manager in advance (characteristic equation via
+  the quadratic formula, three root cases, undetermined coefficients
+  with resonance handling, apply `ics` via direct scalar algebra, no
+  phase-shift support for `cos(kx+c)`/`sin(kx+c)` with `c≠0`) — see
+  `TODO.md`'s prior design history; delegated to `frontend` once Phase
+  1 had shipped and was independently verified, keeping each
+  delegation's diff reviewable.
+  - **Architecture**: a two-tier dispatch inside `parseOdesolveCall()`
+    — `trySymbolicOdesolve()` is tried FIRST (reusing Phase 1's own
+    `rhsSub`/`placeholders`/`icsVal`), returning a LaTeX string on
+    success or `null` to fall through to Phase 1's unchanged numerical
+    RK4 path. A new `{__odeFormula:true, latex}` tagged-value kind
+    parallel to `{__odeCurve:true, points}`, rendered via the EXISTING
+    `appendFormulaResult()`/`appendFormulaResultInline()` widget the
+    derivative/integral feature already built — no new result-widget
+    code. The symbolic engine itself (~15 new functions — term
+    classification into polynomial/exponential/trig envelopes, additive-
+    term splitting, resonance-shift detection, and the particular-
+    solution solve) reuses `parseLatexToTree()`/`differentiate()`/
+    `simplifyTree()`/`treeToLatex()`/the node constructors unchanged.
+  - **Undetermined coefficients implemented as a numeric linear solve
+    over a symbolic ansatz**, not hand-derived per-case derivative
+    formulas: build unknown-coefficient names, apply the ODE's linear
+    operator via `differentiate()` (reused as-is), sample at as many
+    points as unknowns, solve via the file's own `gaussJordanEliminate()`
+    — this is what makes the implementation handle any
+    polynomial-degree forcing term without a combinatorial explosion of
+    hand-written cases. ICs are applied via direct closed-form scalar
+    algebra per root case instead (order 1 one-liner; real-distinct via
+    Cramer's rule; complex-pair via a 2×2 rotation-matrix inverse), per
+    the design's explicit instruction not to pull in
+    `gaussianSolveSystem()`'s general machinery there.
+  - **Independently hand-verified by the manager**: re-derived the
+    IC-solving algebra by hand for all four cases (order 1,
+    real-distinct roots, repeated root, complex pair) against the
+    submitted code and confirmed an exact match, including the
+    rotation-matrix-inverse derivation for the complex case.
+  - **A real gap found during the manager's own independent
+    re-verification, beyond the subagent's own claimed test coverage**:
+    a forcing term written as the natural, bare `e^x` (as opposed to
+    `\exp(x)`) silently declined Phase 2 and fell back to Phase 1's
+    numerical curve, with no error shown — including for the project's
+    own named resonance cross-check (`y''-2y'+y=e^x → 0.5x²e^x`), which
+    the subagent's own report had claimed to test and pass. Root cause:
+    `classifyExpFactor()`/`classifyMonomial()` correctly recognize
+    `pow(var("e"),...)` STRUCTURALLY as an exponential envelope
+    regardless of `vars`, but the later numeric-sampling step
+    (`treeEvalNumeric()`, used to solve the undetermined-coefficients
+    system) had no fallback for `"e"` as Euler's number — it only ever
+    worked in the real running app because every actual
+    `evaluateLatex()` call path seeds `vars.e = Math.E` before this code
+    runs, which is also why the subagent's own live CDP check (which
+    goes through that real pipeline) passed while a direct, isolated
+    call with an empty `vars` map did not; the subagent's own 21-case
+    Node suite separately missed it because every exponential-forcing
+    case in it was spelled `\exp(x)` (already handled), never the bare
+    `e^x` a real keystroke actually produces. Fixed with a one-line
+    fallback in both `treeEvalConst()` and `treeEvalNumeric()`'s `"var"`
+    case (`vars` lookup first, so a user's own `"e:=5"` redefinition
+    still wins for a PLAIN coefficient reference, then `Math.E` as a
+    last resort) — sent back to the same `frontend` delegation to fix
+    and re-verify rather than patched directly, preserving the
+    delegation workflow.
+  - **Known, deliberate scope boundary, disclosed**: `classifyExpFactor()`'s
+    structural recognition of `pow(var("e"),...)` as Euler's number
+    takes precedence over a user's own `"e:=5"` redefinition when `e`
+    appears as the BASE of a forcing term's exponent (e.g. `e^x` in a
+    forcing function always means the genuine exponential, never a
+    redefined base) — consistent with how `differentiate()` already
+    treats `e^x` elsewhere in this codebase, not a regression or a gap
+    introduced by this phase. Only a bare coefficient reference to `e`
+    (not inside a `pow(e,...)`/`\exp(...)` shape) respects a `vars.e`
+    override.
+  - Independently re-verified by the manager, twice (once before and
+    once after the `e`-fallback fix): the required cross-check
+    (`y''=-y,y(0)=1,y'(0)=0 → \cos(x)`) via both direct `evaluateLatex()`
+    calls AND a genuine keystroke-driven UI test (real
+    `Input.dispatchKeyEvent` `"="` both mid-call and at evaluation,
+    confirming `resultFormulaEl` renders correctly); order-1 and
+    real-distinct-roots cases matched hand-derived closed forms exactly,
+    confirmed both structurally and by re-evaluating the returned LaTeX
+    numerically at a test point; a nonlinear case (`y'=y^2`) correctly
+    declines to Phase 1's plotted curve, not a formula; after the `e`-fix,
+    both the resonant and non-resonant bare-`e^x` repros return the
+    correct closed form (numerically verified against the hand-derived
+    exact solution), confirmed again live via real keystrokes including
+    the bare-`e^x` spelling specifically; an ordinary, non-`odesolve`
+    `e^x` still correctly throws `"undefined variable e"` (confirming the
+    fix is scoped to Phase 2's own two helpers, not the general
+    evaluator). `bin/build`/`bin/test` clean (7/7) on every rebuild.
