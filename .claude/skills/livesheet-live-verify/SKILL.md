@@ -185,6 +185,30 @@ stderr for `"CONSOLE"` to see what actually happened in-page.
   `document`-capture-phase probe listener (confirms nothing native
   swallows the event first) to fully answer "does something intercept
   this key" without wtype's `code` limitation ever entering the picture.
+- **Testing a guard that deliberately lets a normally-intercepted key
+  fall through to MathQuill's own default handling needs a real CDP
+  `Input.dispatchKeyEvent` with `windowsVirtualKeyCode`/
+  `nativeVirtualKeyCode` set — a plain JS-constructed `KeyboardEvent`
+  is NOT enough, even though it's enough to test the interception
+  DECISION itself.** Confirmed verifying `odesolve()`'s
+  `cursorMidOdesolveCall()` guard (2026-12-05): this app's own
+  document-capture-phase listener reads `e.key`, so a plain
+  `document.dispatchEvent(new KeyboardEvent({key:"="}))` correctly
+  reaches it and correctly exercises the guard's intercept-or-not
+  branch. But when the guard correctly decides NOT to intercept (to
+  let a literal `"="` type into `odesolve`'s own equation argument),
+  "not intercepting" just means no `preventDefault()` was called —
+  MathQuill's OWN internal character-insertion handling still has to
+  actually run, and that reads the legacy `e.which`/`e.keyCode`
+  (same mechanism the Enter-key note above documents), which a plain
+  `KeyboardEvent` constructor can't set (they're getter-only). A test
+  using only `document.dispatchEvent` will show the guard's decision
+  looks right (nothing evaluated) while silently missing that NO
+  character was typed at all — only a genuine CDP
+  `Input.dispatchKeyEvent` (`windowsVirtualKeyCode: 187`/
+  `nativeVirtualKeyCode: 187`, `text`/`unmodifiedText: "="` for this
+  key) actually inserts the character and proves the fallthrough path
+  really works end to end.
 - **Any throwaway test page that loads `mathquill.min.js` must load
   `jquery.min.js` first**, exactly as `src/notebook.html`'s own
   `<head>` does. This bundled MathQuill build depends on jQuery and
