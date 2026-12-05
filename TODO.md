@@ -15,12 +15,14 @@ literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
 `Super+A` (select-all) not working (an Omarchy-level merged-modifier
 chord, not a notebook.html bug), and `odesolve` Phase 2 (symbolic
 closed-form, linear constant-coefficient, order ≤2) are all
-shipped/fixed, independently re-verified — see `PROGRESS.md`. The only
-genuinely open item now is asking to save before quitting on unsaved
-work (below — needs a product-fork question resolved before
-delegating, since this app currently has no save/load mechanism at
-all, only export). `## Open` otherwise holds only already-shipped
-items' documented out-of-scope boundaries. Physical units Phase 2, the text-field line
+shipped/fixed, independently re-verified — see `PROGRESS.md`. Two new
+items are now open, both designed and ready to delegate (below): native
+save/load with a quit-time save prompt (a real, round-trippable file
+format, not just the existing export), and mouse click-and-drag
+selection across whole lines (a new trigger for the existing, already
+line-type-agnostic Shift+Arrow selection/Ctrl+C-copy machinery, not a
+new mechanism). `## Open` otherwise holds only already-shipped items'
+documented out-of-scope boundaries. Physical units Phase 2, the text-field line
 type, statistical functions (both phases), common-CAS-functions (both
 phases — `floor`/`ceil`/`round`/`mod`/`gcd`/`lcm`/`dot`/`cross`/`norm`/
 `identity`/`rank`/`eigenvals`), the standard-normal `normpdf`/`normcdf`
@@ -111,52 +113,143 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
 
 ## Open
 
-- **Ask to save before quitting on unsaved work.** User-requested
-  2026-12-05 ("add to TODO.md the action to ask for saving when
-  quiting"). This REVERSES a prior explicit scope decision (README.md's
-  own "Notes" section currently says this app skips "the
-  quit-confirmation-on-unsaved-work convention for now... a single-user
-  tool, not a published app, so keeping scope down took priority") — on
-  REVISITING, not a self-contradiction to leave both saying different
-  things once this is actually built.
-  - **Real open fork, not yet resolved — needs an `AskUserQuestion`
-    before delegating, per this project's own scope-bounding
-    convention**: this app currently has **no save/load mechanism for
-    the notebook's own content at all**. `Ctrl+S` (`Main.qml`'s
-    `onNavigationRequested`, `"livesheet:export"`) opens the
-    LaTeX/PDF **export** dialog (`Backend`'s existing export path) —
-    one-way, not a round-trippable save format; there is no "Save As"/
-    "Open" for a livesheet document, and `Ctrl+Q` (`"livesheet:quit"`)
-    currently calls `Qt.quit()` immediately with no check of any kind.
-    So "ask to save on quit" needs ONE of these first, genuinely
-    different in scope:
-    1. **Prompt to export** (LaTeX/PDF) if there's unexported/changed
-       content since the last export — reuses the existing `Backend`
-       export path as-is, no new file format; "unsaved" means
-       "changed since last export."
-    2. **Build an actual native save/load file format first** (e.g. a
-       JSON dump of `lines`/each line's own state, loaded back into
-       the same in-memory model on open) — a materially bigger feature
-       (a new `Backend` method, a file-open flow, a document-dirty-
-       tracking mechanism), THEN prompt on quit against THAT.
-  - Either way needs a dirty-tracking mechanism (something currently
-    absent) — the notebook has no concept of "modified since X" at
-    all right now; every line-mutating function in `notebook.html`
-    would need to flip a flag (or an initial/current light-weight
-    content hash comparison), checked only at the `"livesheet:quit"`
-    branch in `Main.qml`'s `onNavigationRequested`, which is also
-    where a confirmation `Dialog` (same pattern as the existing export
-    dialog) would show/gate the actual `Qt.quit()` call.
-  - Routing: whichever option is chosen, this spans both domains — the
-    dirty-flag/content-hash tracking lives in `src/notebook.html`
-    (frontend), the confirmation dialog and gating the real quit call
-    lives in `src/Main.qml`/`src/backend.cpp` (backend) — likely two
-    coordinated delegations (frontend exposes a `document.title`-style
-    "is dirty" signal the QML side can read, the way `Theme`'s live
-    accent reading already bridges Qt→web; backend adds the dialog and
-    gates `Qt.quit()`), not a single one.
+- **Native save/load for the notebook, plus ask to save before quitting
+  on unsaved work.** User-requested 2026-12-05 ("add to TODO.md the
+  action to ask for saving when quiting"); on asking, the user chose
+  **option 2 below** (a real save/load file format, not just an
+  export-reminder) and answered two scope-bounding questions: **Ctrl+S
+  becomes Save** (the conventional meaning; export moves to a new
+  shortcut), and **the app auto-loads the last saved/opened file on
+  startup** (not always-blank). This REVISITS a prior explicit scope
+  decision (README.md's "Notes" section currently says this app skips
+  "the quit-confirmation-on-unsaved-work convention for now... a
+  single-user tool, not a published app, so keeping scope down took
+  priority") — deliberately, not an oversight.
 
-- **General SI-prefix system for physical units — shipped 2026-11-30
+  This app currently has **no save/load mechanism for the notebook's
+  own content at all** — `Ctrl+S` (`Main.qml`'s `onNavigationRequested`,
+  `"livesheet:export"`) only opens the one-way LaTeX/PDF **export**
+  dialog (`Backend`'s existing export path, which deliberately flattens
+  every line down to `{type, content}` — see `Backend::parseDocument()`/
+  `blocksToLatex()` — fine for producing readable LaTeX, NOT sufficient
+  for a faithful round-trip: a matrix's row/col shape, a program
+  block's nested statement tree, a text line's text/math segment
+  boundaries would all be lost). Design, resolved below so this is
+  ready to delegate once picked up:
+
+  - **New, separate JSON format — do NOT reuse/modify the existing
+    `collectDocument()`/`Backend::parseDocument()` export path, which
+    must keep its current export-specific flattening unchanged.** A new
+    `collectDocumentForSave()` in `src/notebook.html` walks `lines[]`
+    and emits one structured object per line, preserving exactly what
+    each type's own constructor needs to rebuild it: heading (level +
+    text), math (`.latex()`), matrix (name if any + every cell's own
+    `.latex()`, row/col shape — NOT a single flattened bmatrix string),
+    graph (its stored expression), text (the ordered `segments` array,
+    each `{type:"text", text}` or `{type:"math", latex}`), and program
+    (the `line.statements` tree — `{kind, field/varField/collField/
+    condField, body/thenBody/elseBody}`, recursively — reusing
+    `createStatementObject()`/`createProgramField()`/
+    `insertStructural()` on load rather than inventing new construction
+    code). **Program blocks' nested statement tree is the hardest piece
+    to round-trip faithfully** — mirror the interpreter's own existing
+    recursive walk (`runStatementList()`/`runStatement()`), replacing
+    "execute" with "serialize"/"reconstruct," the same way `odesolve`
+    Phase 2 mirrored the AST layer instead of inventing a new one.
+  - **Dirty-tracking: no per-mutation-site flag** (would mean touching
+    every line-mutating function across every line type — a large,
+    high-risk blast radius for something a cheap derived check already
+    covers). Instead keep one `lastSavedDocumentJson` string (set
+    whenever a save/load/open completes) and compare
+    `JSON.stringify(collectDocumentForSave()) !== lastSavedDocumentJson`
+    — checked only right before quit (and before a plain Save, to skip
+    a no-op write).
+  - **Qt↔JS bridge: reuse the EXISTING `"livesheet:<action>"`
+    fake-navigation + `preview.runJavaScript(...)` pull/push pattern**
+    already established for export (`Main.qml`'s
+    `onNavigationRequested` + the export buttons' own
+    `runJavaScript("JSON.stringify(collectDocument())", ...)` calls) —
+    no WebChannel, no new JS↔Qt infrastructure needed. Save: QML pulls
+    `JSON.stringify(collectDocumentForSave())` via `runJavaScript`,
+    hands it to a new `Backend::saveDocument(json, path)` (a plain file
+    write — no `Block`/LaTeX transformation, the frontend already built
+    the full structure). Open/startup auto-load: a new
+    `Backend::loadDocument(path)` returns the raw JSON string, which
+    QML pushes back IN via `runJavaScript("loadDocumentFromJson(" +
+    json + ")")`, a new frontend function that clears `lines[]` and
+    rebuilds each line via the EXISTING per-type constructors, then
+    sets each field's `.latex()` directly (no keystroke replay needed).
+  - **New persistent settings (the first of their kind in this app —
+    everything else, window size/paper mode/theme, is explicitly
+    session-only today)**: `QSettings` to remember the last saved/opened
+    file's path across restarts, read at startup to auto-load it (per
+    the user's own choice above).
+  - **Keybindings — proposed, NOT yet fully confirmed**: README's own
+    Greek-letter table already claims nearly every `Ctrl+<letter>` AND
+    `Ctrl+Shift+<letter>` combo (the whole alphabet at the plain level;
+    `Ctrl+O`/`Ctrl+Shift+O` are ω/Ω specifically, so conventional
+    `Ctrl+O` for Open is NOT available). Only `Ctrl+Shift+S` and
+    `Ctrl+Shift+P` are confirmed free (README's own Greek-letters
+    section explicitly says so). Proposed: `Ctrl+S` = Save (direct
+    write to the known current path; if none yet, prompts for one —
+    acts as an implicit "Save As" on the very first save of a new
+    document); `Ctrl+Shift+S` = Export (relocated from `Ctrl+S`);
+    `Ctrl+Shift+P` = Open. A DEDICATED re-path "Save As" (for an
+    already-named document) is deliberately deferred — no free slot
+    left for it — not a gap, a phase-2-style scope cut. **Re-verify this
+    whole mapping against the live app before implementing** (this
+    research hit at least one false positive from a naive grep matching
+    this very explanatory sentence in README.md, not an actual binding
+    — don't trust a textual scan alone a second time).
+  - **Quit-time flow**: in `Main.qml`'s `"livesheet:quit"` branch, pull
+    the dirty check above via `runJavaScript` before deciding whether to
+    show a confirmation `Dialog` (Save / Don't Save / Cancel — the
+    standard three-way convention), gating the existing `Qt.quit()`
+    call; "Save" reuses the exact same save flow as `Ctrl+S`.
+  - **Routing: two delegations, safe to run in PARALLEL** (unlike the
+    earlier F2/`odesolve` overlap this session, which hit the SAME
+    file — this genuinely doesn't: frontend touches only
+    `src/notebook.html`, backend touches only `src/backend.cpp`/`.h`,
+    `src/Main.qml`, `src/main.cpp`) as long as both delegations are
+    handed the SAME agreed JSON contract (the per-line-type shape
+    above) so neither side has to guess the other's half.
+
+- **Mouse click-and-drag selection across whole lines, mirroring the
+  existing keyboard one.** User-requested 2026-12-05, verbatim: "when
+  left clicking the mouse and dragging down tha all needs to be
+  selected title headings text and functions matrices all in livesheet
+  present thus should be selected and super + c or ctrl + c should copy
+  it to the clipboard."
+
+  **Smaller than it first looks — this is adding a mouse TRIGGER for
+  machinery that already exists and is already line-type-agnostic**,
+  not building cross-type selection from scratch: Shift+ArrowUp/
+  ArrowDown already selects a run of whole lines of ANY type (resolved
+  via `.closest(".line")`, which every line type shares regardless of
+  its own type-specific class — heading/math/matrix/graph/program/
+  text), tracked in `lineSelection.anchorIdx`/`focusIdx`
+  (`lineSelectionActive()`), and the existing Ctrl+C override already
+  copies that selection to the real OS clipboard as readable text — and
+  already treats `metaKey` as a Ctrl-equivalent (`selIsCopy = (e.ctrlKey
+  || e.metaKey) && ...`), so **Super+C already works today**, once a
+  selection exists by any means. Confirmed live already working this
+  session for the unrelated Super+A fix, same equivalence pattern.
+  - What's actually new: a mousedown+mousemove+mouseup gesture handler
+    that sets the SAME `lineSelection.anchorIdx` (on mousedown,
+    resolving `.closest(".line")` under the cursor) and updates the
+    SAME `focusIdx` (on mousemove while the button is held, as it
+    crosses into a different line) — reusing the existing
+    selection-highlight rendering and the existing Ctrl/Meta+C copy
+    override completely unchanged, since both already key off this
+    same shared state regardless of how it got set.
+  - **Real UX nuance, left open for empirical discovery, not
+    pre-solved here**: telling an ORDINARY click (which must keep
+    placing the cursor/focusing a field exactly as it does today, with
+    zero behavior change) apart from the START of a genuine drag-select
+    gesture — most likely "only begin a selection once the mouse has
+    actually moved into a DIFFERENT line while still held down," so a
+    plain click-and-release with no movement is never affected, but
+    confirm live rather than assume.
   (see `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now
   compose with almost any existing unit (`kN`, `kPa`, `MHz`, `ns`,
   `uF`/`µF`, ...), fixing the `kN` gap the user hit live. Only the
