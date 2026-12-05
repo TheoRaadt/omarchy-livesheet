@@ -14,17 +14,21 @@ literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
 `odesolve` Phase 1 (numerical ODE solving, any order), a fix for
 `Super+A` (select-all) not working (an Omarchy-level merged-modifier
 chord, not a notebook.html bug), `odesolve` Phase 2 (symbolic
-closed-form, linear constant-coefficient, order ≤2), and mouse
+closed-form, linear constant-coefficient, order ≤2), mouse
 click-and-drag selection across whole lines (a new trigger for the
 existing, already line-type-agnostic Shift+Arrow selection/Ctrl+C-copy
-machinery, not a new mechanism) are all shipped/fixed, independently
-re-verified — see `PROGRESS.md`. One item is now open, designed and
-ready to delegate (below): native save/load with a quit-time save
-prompt (a real, round-trippable file format, not just the existing
-export). Two more were just queued 2026-12-05, not yet designed in
-detail: `Home`/`End` for document-level (first/last line) navigation,
-and arrow-key/`Tab` navigation gaps on a plain (non-matrix) math line
-(no `Tab` handling at all today, and plain `ArrowUp`/`ArrowDown` don't
+machinery, not a new mechanism), and a fix for that same copy feature
+leaking raw LaTeX macro names (`\ldots`, `\frac{}{}`, `\left(`/
+`\right)`, Greek commands, ...) into the clipboard instead of readable
+text (found by the user immediately after the drag-select feature
+shipped, same day) are all shipped/fixed, independently re-verified —
+see `PROGRESS.md`. One item is now open, designed and ready to
+delegate (below): native save/load with a quit-time save prompt (a
+real, round-trippable file format, not just the existing export). Two
+more were just queued 2026-12-05, not yet designed in detail:
+`Home`/`End` for document-level (first/last line) navigation, and
+arrow-key/`Tab` navigation gaps on a plain (non-matrix) math line (no
+`Tab` handling at all today, and plain `ArrowUp`/`ArrowDown` don't
 step to the adjacent line) — both need scope-bounding against already-
 claimed keys before delegating; see their own entries below. `## Open`
 otherwise holds only already-shipped items' documented out-of-scope

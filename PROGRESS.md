@@ -3550,3 +3550,87 @@ below was verified by building (`bin/build`), running the backend tests
     all lines never arms anything. A CDP-only tooling quirk (not an
     app bug) was found and worked around along the way — see
     `.claude/agents/frontend.md`'s 2026-12-05 lesson.
+
+- **Fixed: multi-line clipboard copy leaked raw LaTeX macro names
+  instead of readable text** — shipped 2026-12-05, `src/notebook.html`
+  only. Found by the user immediately after the mouse drag-select
+  feature above shipped, while checking what had actually been copied:
+  pasted text read `x\ldots lksjgs\ldots lks` — the literal LaTeX
+  command `\ldots` (this app's range/ellipsis operator, typed as `..`,
+  shown on screen as `x…`) leaked through unconverted.
+  - **Root cause**: the Ctrl+C/Super+C multi-line-copy handler built
+    its clipboard text straight from `lineToDocEntry()` — the SAME
+    per-line-type serializer `collectDocument()` uses for LaTeX
+    *export*, where a `"math"` line is just `line.mathField.latex()`,
+    the field's raw, unmodified LaTeX. Correct for export, wrong for a
+    feature whose whole point is "paste into a bug report or chat."
+  - **Fix**: a new `readableLatexText(latex)` function
+    (`src/notebook.html:10385-10576`, right after `lineToDocEntry()`)
+    — a small recursive-descent scanner, same cursor-based style as
+    `evaluateLatex()`'s own `src`/`pos`, that rewrites LaTeX macros
+    into plain text. Called from exactly one place: the copy handler
+    now does `lines.slice(...).map(lineToDocEntry).map(function(entry)
+    { return readableLatexText(entry.content); })` instead of using
+    `entry.content` directly. **`lineToDocEntry()`/`collectDocument()`
+    are byte-for-byte unchanged** (confirmed by diff — every hunk
+    touching those two names is comment-only) — export keeps emitting
+    real, unmodified LaTeX exactly as before.
+  - **Macros handled** (audited from every `mathField.cmd()`/
+    `.typedText()` call site plus `matrixLatex()`/`programExportLatex()`'s
+    own hand-built LaTeX, not an attempt at exhaustive LaTeX coverage):
+    `\ldots`→`..`; `\frac{a}{b}`→`a/b` (auto-parenthesizing either side
+    if it isn't already atomic); `\sqrt{x}`→`sqrt(x)`,
+    `\sqrt[n]{x}`→`sqrt[n](x)`; `\left(`/`\right)` and every other
+    `\left`/`\right` variant stripped (letting the bare delimiter that
+    follows pass through — consistent with this project's own
+    2026-11-17 lesson that MathQuill emits `\left(`/`\right)` for a
+    typed paren, never bare `()`); `\leftarrow`→` <- ` (program-block
+    assignment); `\leq`/`\geq`/`\neq`→`<=`/`>=`/`!=`; `\in`→` in `
+    (checked after `\int`, since `\in` is a literal prefix of `\int`);
+    `\int`→`∫`; `\cdot`/`\times`→`*`, `\div`→`/`; `\{`/`\}`→`{`/`}`;
+    `\text{...}`/`\operatorname{...}` unwrapped to their content;
+    `\begin{bmatrix}...\end{bmatrix}` rewritten into this app's OWN
+    inline-matrix-literal syntax (`[1,2;3,4]`, not a borrowed notation)
+    via a new `GREEK_COMMAND_TO_UNICODE` lookup table — built from the
+    existing `GREEK_LOWER`/`GREEK_UPPER` command strings and
+    `UNIT_LABEL_DISPLAY["\\Omega"]` rather than a second hand-typed
+    list — Greek command tokens (`\beta`, `\Omega`, `\Sigma`, `\Pi`,
+    ...) become their actual Unicode letter. Generic fallback for
+    everything else (`\sin`, `\det`, `\gcd`, ...): strip the backslash,
+    keep the bare word.
+  - **Deliberately not exhaustively handled**: a matrix nested inside a
+    matrix cell (no UI path creates one); exact MathQuill spacing
+    around `\leftarrow`/`\in` next to an immediately-following letter
+    wasn't independently confirmed the way `\mu`'s was (2026-11-30's
+    units lesson), so both are padded defensively on both sides —
+    accepting an occasional cosmetic double space over any risk of
+    word-smashing.
+  - Verified with a standalone 33-case Node test (fractions incl.
+    nested/compound, nth-root, typed parens, Greek letters,
+    leq/geq/neq, cdot/times/div, int-vs-in disambiguation, matrices
+    incl. named + frac-containing cells, operatorname, generic
+    fallback, full program-block degraded-export shape) — all pass.
+  - Live-verified (CDP fallback, one continuous session): reproduced
+    the exact user-reported case (`x\ldots`, `y\ldots`) via a real
+    `Ctrl+C` `KeyboardEvent` dispatch through the actual document-level
+    listener — clipboard text came back `"x..\ny.."`, no `\ldots`
+    anywhere. Also confirmed clean readable output for a fraction, a
+    typed-parens line, a Greek-letter variable, and a 2×2 matrix.
+    Export-path non-regression confirmed via `collectDocument()` on
+    the same document returning unmodified real LaTeX, combined with
+    `lineToDocEntry()`/`collectDocument()` having zero changed lines —
+    `Backend::blocksToLatex()` (untouched) fed the same unchanged JSON
+    necessarily produces the same `.tex`/PDF output; a full GUI
+    export-dialog round-trip through the compiled app wasn't
+    additionally driven (would need Xvfb for comparatively little
+    extra confidence given the above — flagged, not done).
+  - `bin/build`/`bin/test` clean (7/7), independently re-confirmed by
+    the manager after the fact: inspected the diff directly (confirmed
+    `lineToDocEntry()`/`collectDocument()` genuinely unchanged, the
+    Greek-letter-to-Unicode mappings correct against `GREEK_LOWER`/
+    `GREEK_UPPER`'s own definitions, and the project's own existing
+    "no Greek command string is a prefix of another" invariant — see
+    that table's own comment — meaning the new macro-matching loop
+    needs no explicit ordering), then rebuilt (`bin/build`) and reran
+    `bin/test` (7/7 passed) directly rather than only trusting the
+    subagent's own report of having done so.

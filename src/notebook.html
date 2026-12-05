@@ -9613,10 +9613,19 @@
         // collectDocument()'s own per-line-type serialization
         // (lineToDocEntry(), factored out below so both this and
         // collectDocument() share one dispatch instead of two) over
-        // just the selected range, joined with newlines — this is
-        // copy-OUT only, per the feature's own scope: nothing here ever
-        // reads the clipboard or reconstructs lines back into the
-        // document. A single selected line (if ever reachable — see the
+        // just the selected range, joined with newlines, then run
+        // through readableLatexText() (defined down near
+        // lineToDocEntry() itself, below) — a SEPARATE post-processing
+        // pass that turns raw LaTeX macros ("\ldots", "\frac{a}{b}",
+        // "\left(...\right)", Greek-letter commands, ...) into plain
+        // readable text, since this feature's whole purpose is "paste
+        // into a bug report or chat," not LaTeX export. lineToDocEntry()
+        // itself stays completely untouched, still producing real,
+        // unmodified LaTeX for collectDocument()/export, which needs
+        // exactly that. This is copy-OUT only, per the feature's own
+        // scope: nothing here ever reads the clipboard or reconstructs
+        // lines back into the document. A single selected line (if ever
+        // reachable — see the
         // Shift+ArrowUp/Down block above, which always extends by at
         // least one line from the anchor on its very first press)
         // deliberately does NOT hit this branch: native copy is fine
@@ -9645,7 +9654,7 @@
           var selLo = Math.min(lineSelection.anchorIdx, lineSelection.focusIdx);
           var selHi = Math.max(lineSelection.anchorIdx, lineSelection.focusIdx);
           var selClipText = lines.slice(selLo, selHi + 1).map(lineToDocEntry).map(function (entry) {
-            return entry.content;
+            return readableLatexText(entry.content);
           }).join("\n");
           window.__pendingClipboardText = selClipText;
           window.location.href = "livesheet:copy";
@@ -10306,6 +10315,264 @@
         return { type: "text", content: textParts.join("") };
       }
       return { type: "text", content: line.el.textContent };
+    }
+
+    // command token -> readable Greek letter, used only by
+    // readableLatexText() below — built from GREEK_LOWER/GREEK_UPPER's
+    // own command strings (far above) rather than a second hand-typed
+    // list of "\beta"/"\Omega"/... literals, and from UNIT_LABEL_DISPLAY's
+    // own "\Omega"->"Ω" entry for that one case specifically, since
+    // that's this file's existing canonical source for it. Placed down
+    // here (not next to GREEK_LOWER/GREEK_UPPER itself) only because it
+    // has to run after UNIT_LABEL_DISPLAY is actually assigned — this is
+    // a plain object built once at load time, not a function, so where
+    // it sits in top-to-bottom execution order matters, unlike the
+    // functions around it.
+    var GREEK_COMMAND_TO_UNICODE = (function () {
+      var byLetterLower = {
+        b: "β", d: "δ", e: "ε", f: "φ", g: "γ", h: "η", i: "ι", j: "ξ",
+        k: "κ", m: "μ", n: "ν", o: "ω", p: "π", r: "ρ", t: "τ", u: "υ",
+        w: "χ", y: "ψ", z: "ζ"
+      };
+      var byLetterUpper = {
+        g: "Γ", d: "Δ", q: "Θ", l: "Λ", j: "Ξ", u: "Υ", f: "Φ", y: "Ψ", o: "Ω"
+      };
+      var map = {};
+      for (var kLower in GREEK_LOWER) map[GREEK_LOWER[kLower]] = byLetterLower[kLower];
+      for (var kUpper in GREEK_UPPER) map[GREEK_UPPER[kUpper]] = byLetterUpper[kUpper];
+      // \Omega is overwritten here with UNIT_LABEL_DISPLAY's own value —
+      // same character either way, just sourced from the single existing
+      // place this file already maps that one command to a glyph.
+      map["\\Omega"] = UNIT_LABEL_DISPLAY["\\Omega"];
+      // \Sigma/\Pi aren't in GREEK_LOWER/GREEK_UPPER at all (deliberately
+      // excluded there — see that table's own comment on why "$"/"#" own
+      // those tokens as the sum/product operator trigger instead of a
+      // Ctrl+<letter> binding), but they're still real Greek-letter
+      // tokens a field's LaTeX can contain (as a bound variable, a
+      // Sigma/Pi reduction, or programExportLatex()'s own degraded
+      // output), so copy-readability needs them too.
+      map["\\Sigma"] = "Σ";
+      map["\\Pi"] = "Π";
+      return map;
+    })();
+
+    // --- Copy-to-clipboard readability pass (TODO.md's "clipboard copy
+    // leaks raw LaTeX macro names" fix, 2026-12-05) --------------------
+    // lineToDocEntry() above produces REAL LaTeX, deliberately left
+    // unmodified, because collectDocument()/export need exactly that —
+    // Backend::blocksToLatex() (src/backend.cpp) feeds its output
+    // straight to pdflatex. The Ctrl+C/Super+C multi-line-copy
+    // override's own stated purpose is different ("paste into a bug
+    // report or chat" — see that handler's own comment in the document-
+    // level keydown listener), where a raw macro like "\ldots" or
+    // "\frac{a}{b}" reads as noise, not math. This is a SEPARATE post-
+    // processing pass run over lineToDocEntry()'s own output, called
+    // ONLY from that Ctr+C/Super+C handler — lineToDocEntry() itself,
+    // and every call collectDocument()/export makes, is completely
+    // untouched by this function's existence.
+    //
+    // Scope: covers every macro this app's own fields can actually
+    // produce — grepped from every mathField.cmd()/.typedText() call
+    // site, plus matrixLatex()'s/programExportLatex()'s own hand-built
+    // LaTeX (\begin{bmatrix}, \text{...}, \leftarrow, \left\{/\right\}),
+    // not an attempt at a general LaTeX-to-text pretty-printer. Anything
+    // genuinely outside that (this app has no path to create nested
+    // matrices-within-matrix-cells, for instance) falls through to the
+    // generic "strip the backslash off an unrecognized \letters command"
+    // rule at the bottom — a reasonable default (a bare "sin"/"det"/...
+    // reads fine on its own) but not individually audited the way the
+    // macros above it are.
+    function readableLatexText(latex) {
+      // `src`/`pos` are this call's own cursor, reset fresh on every
+      // (possibly nested) invocation — same pattern evaluateLatex() uses
+      // for its own src/pos, just resolved via recursion (calling this
+      // same function again on an extracted group's raw substring)
+      // instead of a shared save/restore stack, since nothing here needs
+      // to resume the outer scan mid-group the way evalSub() does.
+      var src = latex, pos = 0, out = [];
+
+      function startsWith(lit) { return src.startsWith(lit, pos); }
+
+      // Consumes a balanced bracket pair starting at pos (pos must
+      // already be AT the opening bracket) and returns its raw, NOT YET
+      // converted, inner text — the caller recurses into it separately,
+      // the same "extract first, convert after" split lineToDocEntry's
+      // own evaluateLatex() neighbors (parseGroup()/parseBracketGroup())
+      // use, just returning the raw slice instead of evaluating it.
+      function readBalanced(openCh, closeCh) {
+        pos++; // the opening bracket itself
+        var depth = 1, start = pos;
+        while (depth > 0 && pos < src.length) {
+          if (src[pos] === openCh) depth++;
+          else if (src[pos] === closeCh) depth--;
+          if (depth > 0) pos++;
+        }
+        var inner = src.slice(start, pos);
+        if (pos < src.length) pos++; // the closing bracket itself
+        return inner;
+      }
+      function readGroup() { return readBalanced("{", "}"); }
+      function readBracketGroup() {
+        return src[pos] === "[" ? readBalanced("[", "]") : null;
+      }
+
+      // Splits `text` on literal `sep`, ignoring any occurrence of `sep`
+      // nested inside a (), [], or {} level — used for a matrix's row
+      // ("\\", two literal backslash characters) and column ("&")
+      // separators, so a cell containing its own \frac{}{} (which has
+      // {}'s of its own) can't get split in the middle of them.
+      function splitTopLevel(text, sep) {
+        var parts = [], depth = 0, start = 0;
+        for (var i = 0; i < text.length; i++) {
+          var c = text[i];
+          if (c === "{" || c === "(" || c === "[") depth++;
+          else if (c === "}" || c === ")" || c === "]") depth--;
+          else if (depth === 0 && text.startsWith(sep, i)) {
+            parts.push(text.slice(start, i));
+            i += sep.length - 1;
+            start = i + 1;
+          }
+        }
+        parts.push(text.slice(start));
+        return parts;
+      }
+
+      // True when `text` is already a single "atomic" unit — a bare
+      // identifier/number, something already fully parenthesized, or a
+      // function call "name(...)" — i.e. doesn't need its OWN parens
+      // once dropped into a smaller context (a \frac's num/den, a
+      // \sqrt's radicand) that's about to lose the grouping \frac{}{}/
+      // \sqrt{} gave it for free. Only inspects top-level (depth 0)
+      // characters — content already inside its own parens protects
+      // itself regardless of what's in there.
+      function isAtomic(text) {
+        var depth = 0;
+        for (var i = 0; i < text.length; i++) {
+          var c = text[i];
+          if (c === "(") { depth++; continue; }
+          if (c === ")") { depth--; continue; }
+          if (depth > 0) continue;
+          if (c === "+" || c === "*" || c === "/" || c === " ") return false;
+          if (c === "-" && i > 0) return false; // leading unary minus only
+        }
+        return true;
+      }
+      function wrapIfCompound(rawGroupText) {
+        var converted = readableLatexText(rawGroupText);
+        return isAtomic(converted) ? converted : "(" + converted + ")";
+      }
+
+      while (pos < src.length) {
+        // Matrix literal: \begin{bmatrix}row \\ row\end{bmatrix}, built
+        // by matrixLatex() — rewritten into this app's OWN typed inline-
+        // matrix syntax ("[a,b;c,d]", see TODO.md's inline-matrix-
+        // literal item) since that's already a readable, unambiguous
+        // plain-text matrix notation this project itself established,
+        // not a borrowed one. Deliberately not handling a matrix nested
+        // inside a matrix cell — this app has no UI path to create one.
+        if (startsWith("\\begin{bmatrix}")) {
+          pos += "\\begin{bmatrix}".length;
+          var endIdx = src.indexOf("\\end{bmatrix}", pos);
+          var body = endIdx === -1 ? src.slice(pos) : src.slice(pos, endIdx);
+          pos = endIdx === -1 ? src.length : endIdx + "\\end{bmatrix}".length;
+          var rowsOut = splitTopLevel(body, "\\\\").map(function (row) {
+            return splitTopLevel(row, "&").map(function (cell) {
+              return readableLatexText(cell).trim();
+            }).join(",");
+          });
+          out.push("[" + rowsOut.join(";") + "]");
+          continue;
+        }
+        // \leftarrow (program-block assignment, "name <- expr") has to
+        // be checked BEFORE \left below — "\leftarrow" literally starts
+        // with the same 5 characters as "\left", so matching \left
+        // first would strip just that prefix and leave a stray "arrow"
+        // behind as if it were ordinary text.
+        // Padded on both sides deliberately, regardless of whether the
+        // source latex already has a space there — the LEFT side never
+        // does (a typed name sits directly against the "\leftarrow"
+        // cmd() inserted right after it), and whether the RIGHT side
+        // does depends on an unconfirmed MathQuill space-disambiguation
+        // rule (the same one confirmed for "\mu" immediately followed
+        // by another letter, 2026-11-30's units lesson) that hasn't
+        // been separately verified for "\leftarrow" — so this always
+        // pads rather than risking "s<-s+1" word-smashing on the left;
+        // the only possible downside is an occasional cosmetic double
+        // space on the right, never an ambiguous reading.
+        if (startsWith("\\leftarrow")) { out.push(" <- "); pos += 10; continue; }
+        // \left/\right are pure grouping hints with no reading of their
+        // own — MathQuill always pairs one with a real delimiter right
+        // after/before it (see this project's own 2026-11-17 lesson:
+        // typing "(" emits "\left(", never bare "(") — so they're
+        // stripped silently; the delimiter that follows is handled by
+        // the ordinary rules below on the very next loop turn, whether
+        // that's a bare "(", "[", "|" character or a "\{"/"\}" command.
+        if (startsWith("\\left")) { pos += 5; continue; }
+        if (startsWith("\\right")) { pos += 6; continue; }
+        if (startsWith("\\ldots")) { out.push(".."); pos += 6; continue; }
+        if (startsWith("\\leq")) { out.push("<="); pos += 4; continue; }
+        if (startsWith("\\geq")) { out.push(">="); pos += 4; continue; }
+        if (startsWith("\\neq")) { out.push("!="); pos += 4; continue; }
+        // \int (the symbolic-calculus indefinite-integral trigger) has
+        // to be checked before \in (programExportLatex()'s "for x \in
+        // r" separator) for the same prefix reason \leftarrow/\left do.
+        if (startsWith("\\int")) { out.push("∫"); pos += 4; continue; }
+        if (startsWith("\\in")) { out.push(" in "); pos += 3; continue; }
+        if (startsWith("\\cdot")) { out.push("*"); pos += 5; continue; }
+        if (startsWith("\\times")) { out.push("*"); pos += 6; continue; }
+        if (startsWith("\\div")) { out.push("/"); pos += 4; continue; }
+        if (startsWith("\\{")) { out.push("{"); pos += 2; continue; }
+        if (startsWith("\\}")) { out.push("}"); pos += 2; continue; }
+        if (startsWith("\\frac")) {
+          pos += 5;
+          var num = readGroup(), den = readGroup();
+          out.push(wrapIfCompound(num) + "/" + wrapIfCompound(den));
+          continue;
+        }
+        if (startsWith("\\sqrt")) {
+          pos += 5;
+          var idx = readBracketGroup();
+          var radicand = readGroup();
+          out.push(idx !== null
+            ? "sqrt[" + readableLatexText(idx).trim() + "](" + readableLatexText(radicand).trim() + ")"
+            : "sqrt(" + readableLatexText(radicand).trim() + ")");
+          continue;
+        }
+        if (startsWith("\\text{")) {
+          pos += 5; // leaves pos sitting at the "{" for readGroup()
+          out.push(readableLatexText(readGroup()));
+          continue;
+        }
+        if (startsWith("\\operatorname{")) {
+          pos += "\\operatorname".length; // leaves pos at the "{"
+          out.push(readableLatexText(readGroup()));
+          continue;
+        }
+        var greekCmd = null;
+        for (var cmd in GREEK_COMMAND_TO_UNICODE) {
+          if (startsWith(cmd)) { greekCmd = cmd; break; }
+        }
+        if (greekCmd !== null) { out.push(GREEK_COMMAND_TO_UNICODE[greekCmd]); pos += greekCmd.length; continue; }
+        if (src[pos] === "\\") {
+          // Generic fallback for every other backslash command this
+          // app's own autoOperatorNames-driven functions can emit
+          // (\sin, \cos, \ln, \log, \exp, \min, \max, \det, \dim, \gcd,
+          // \arcsin, ...): strip the backslash, keep the bare name — a
+          // plain bare word reads fine in copied text, and this is the
+          // "don't try to exhaustively enumerate every one" fallback
+          // the feature's own scope calls for.
+          var m = /^\\[a-zA-Z]+/.exec(src.slice(pos));
+          if (m) { out.push(m[0].slice(1)); pos += m[0].length; continue; }
+          // An unrecognized backslash command that ISN'T a plain-letters
+          // run (e.g. a stray LaTeX spacing command) — drop just the
+          // backslash itself rather than looping forever on it.
+          pos++;
+          continue;
+        }
+        out.push(src[pos]);
+        pos++;
+      }
+      return out.join("");
     }
 
     // Called from Qt (Main.qml's export dialog, via
