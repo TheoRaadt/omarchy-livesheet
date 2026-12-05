@@ -94,121 +94,23 @@ a real pass).
 See `PROGRESS.md` for all of the above in full.
 Also shipped 2026-12-05: the `F2` floating, clickable Mathcad-style
 insertion menu (10 categories, every item reusing the exact function
-its keyboard equivalent already calls) — see `PROGRESS.md`. A second
-item, also 2026-12-05: higher-order differential equations
-(`odesolve`), split into two phases — Phase 1 (numerical, any order) is
-designed below and currently being implemented; Phase 2 (symbolic
-closed-form, order ≤2, linear constant-coefficient) is designed but
-deliberately deferred until Phase 1 ships and is verified, to keep each
-delegation reviewable.
+its keyboard equivalent already calls), and `odesolve` Phase 1
+(numerical higher-order ODE solving, any order/any form, given initial
+conditions, result shown as a plotted curve) — see `PROGRESS.md` for
+both. `odesolve` Phase 2 (symbolic closed-form, linear
+constant-coefficient, order ≤2) remains designed but not yet
+implemented, below.
 
 ## Open
 
-- **`odesolve` — higher-order differential equations.**
-  User-requested 2026-12-05 ("incorporate higher order differential
-  equations"), scoped via two rounds of clarifying questions: (1) full
-  general-purpose symbolic ODE solving isn't buildable as a scoped
-  feature (it's a whole new CAS capability), so the split is
-  **numerical IVP solving for any order/any form** (general fallback)
-  plus **symbolic closed-form for linear constant-coefficient ODEs**
-  (a bounded, well-known algorithm — characteristic equation +
-  undetermined coefficients — covering the common textbook/engineering
-  case); (2) result display is **a formula when symbolic, a plotted
-  curve when numerical** (each shown the way that kind of answer
-  already looks elsewhere in the app, not a new, third result style).
-
-  **Syntax (decided, not to be redesigned by the subagent):**
-  `odesolve(rhsEquation, y, x, ics, xn)` — mirrors `solve(expr, x)`'s
-  existing convention of capturing raw, unevaluated argument text via
-  `captureRawArg()` (see `parseSolveCall()`, ~line 2827) and passing
-  bare identifier tokens for which letter means what:
-  - `rhsEquation`: raw text containing exactly one top-level `=`. The
-    LHS must be exactly the `y`-named identifier followed by some
-    number of literal primes (`y`, `y'`, `y''`, ...) — a plain
-    string-level check (trim whitespace/braces, compare against the
-    `y` argument's own name plus a run of primes), not real parsing.
-    The number of primes on the LHS is the ODE's order `n`. The RHS is
-    an arbitrary expression in `x` and in `y`/`y'`/.../`y^(n-1)` (the
-    unknown function and its lower derivatives, each used as an
-    ordinary sub-expression, exactly the way `f(x, y, y')` reads in any
-    ODE textbook).
-  - `y`: a bare identifier token naming the unknown function (same
-    "capture raw, check it's a single identifier" convention
-    `parseSolveCall()` already uses for its own `x` argument).
-  - `x`: a bare identifier token naming the independent variable.
-  - `ics`: a matrix/row-vector value `[x0, y0, y0', ..., y0^(n-1)]` —
-    length must be exactly `n+1` (the starting point plus one value
-    per derivative order up to `n-1`); a mismatch against the LHS's
-    own prime count is a clear, named error, not a silent
-    misalignment.
-  - `xn`: the upper integration bound (a plain number/expression) —
-    required because the numerical path always needs a solving range
-    to produce a curve; `xn <= x0` is a clear error.
-
-  **Phase 1 (numerical, any order, any form) — ready to delegate:**
-  - **Reuse `evaluateLatex()` for the RHS with zero new expression
-    grammar**: before evaluating the RHS at each integration step,
-    textually substitute each of `y`, `y'`, ..., `y^(n-1)` (in the RHS
-    text) for fresh, collision-checked internal placeholder identifier
-    names bound to that step's current numeric state in `vars`, then
-    call the EXISTING `evaluateLatex(rhsWithPlaceholders, vars, funcs)`
-    exactly as any other expression — `f(x, y, y')` becomes an
-    ordinary expression the current grammar already fully understands
-    (trig, built-ins, arithmetic, ...) once `y`/`y'` are swapped for
-    plain bound variables. Don't build a second expression parser for
-    this.
-  - **Classic state-space reduction, order-agnostic by construction**:
-    state vector `Y = [y, y', ..., y^(n-1)]`; `dY[i]/dx = Y[i+1]` for
-    `i < n-1`, and `dY[n-1]/dx = RHS(x, Y[0..n-1])` (the one equation
-    the user actually typed). Integrate from `x0` to `xn` with
-    standard RK4, same fixed-step-count convention `renderGraph()`'s
-    own `GRAPH_SAMPLES` already establishes (reuse that scale/pattern,
-    doesn't need to match it exactly). A step where the RHS evaluates
-    to non-finite (NaN/Infinity — division by zero, an undefined
-    reference, ...) should leave a gap in the resulting curve, the
-    same convention `renderGraph()` already uses for an unplottable
-    point, not abort the whole result.
-  - **Dispatch and rendering — mirrors the existing `isMatrixValue`/
-    `isQuantityValue` tagged-return-value pattern in
-    `evaluateAndAppend()` (~line 5354), not the separate derivative/
-    integral line-trigger mechanism** (that one bypasses
-    `evaluateLatex()` entirely via `matchDerivativeTrigger()`/
-    `matchIntegralTrigger()` — wrong shape here, since `odesolve(...)`
-    is an ordinary function call like `solve`, not a whole-line
-    prefix). Add `odesolve` as a new `parseAtom()` case (same
-    recognition style as `parseSolveCall()`), returning a new tagged
-    value shape (e.g. `{__odeCurve: true, points: [[x,y], ...]}`).
-    `evaluateAndAppend()`/`evaluateAndAppendInline()` need a new
-    `isOdeCurveValue(result)` check and a new `appendCurveResult(line,
-    points)` / `appendCurveResultInline(seg, points)` pair, structurally
-    parallel to `appendMatrixResult()`/`appendQuantityResult()`.
-  - **Curve rendering reuses `renderGraph()`'s own SVG approach**
-    (~line 6816 — plain `<svg>`/`<polyline>`, no canvas, no plotting
-    library, monochrome `currentColor` styling) with one difference:
-    `renderGraph()`'s x-domain is the fixed `[-10,10]` `GRAPH_DOMAIN`
-    constant with only the y-axis auto-scaled; this curve's x-domain is
-    `[x0, xn]` from the call's own arguments, so BOTH axes need
-    auto-scaling (same auto-scale-with-10%-padding logic already used
-    for the y-axis, just applied to x too). A run of consecutive
-    plottable points is one `<polyline>`; a gap (a non-finite step)
-    ends the current one and starts a new one, identical convention to
-    `renderGraph()`'s own segment-flushing loop.
-  - **First empirical step, before writing the LHS/order-detection
-    check**: verify what MathQuill actually emits for a typed `'`
-    (confirm via a throwaway `MQ.MathField`, the same empirical-first
-    discipline every other grammar addition in this file follows —
-    don't assume it's a literal apostrophe or guess `\prime` from the
-    LaTeX spec). Design the LHS prime-counting check around whatever
-    it actually emits.
-  - Live-verify per `livesheet-live-verify`: a 1st-order case (sanity
-    check against the trivial, hand-checkable `y'=y`, `y(0)=1` →
-    `e^x`-shaped growth), a 2nd-order case matching Phase 2's own
-    worked example below (so both phases can later be cross-checked
-    against the same problem), a 3rd-order (or higher) case to prove
-    the order-agnostic reduction genuinely isn't capped at 2, an
-    order/`ics`-length mismatch error, an `xn <= x0` error, and a case
-    with a genuine mid-range singularity showing a real gap in the
-    curve rather than a crash or a silently wrong connected line.
+- **`odesolve` Phase 2 — symbolic closed-form ODE solving (linear,
+  constant-coefficient, order ≤2).** Phase 1 (numerical, any order —
+  shipped 2026-12-05, see `PROGRESS.md`) already covers "higher-order
+  differential equations" in the general numerical sense; Phase 2 adds
+  a closed-form formula result for the common textbook/engineering
+  case on top, reusing Phase 1's `rhsEquation`/`y`/`x`/`ics` argument
+  parsing (`parseOdesolveCall()`, `findAllTopLevelEquals()`,
+  `trimOuterBraces()` — all already in `src/notebook.html`).
 
   **Phase 2 (symbolic closed-form, linear constant-coefficient, order
   ≤2) — designed, deliberately NOT yet delegated** (do this only after

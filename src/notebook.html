@@ -286,6 +286,19 @@
     font-style: italic;
     color: var(--error, #ff6b6b);
   }
+  /* A plotted-curve "=" result (see appendCurveResult() — TODO.md's
+     "higher-order differential equations" item, Phase 1: odesolve()'s
+     numerical IVP solution). Unlike the four widgets above (all
+     "display: inline-flex", sitting beside the field on the SAME line),
+     this is "display: block" on purpose: it reuses renderGraph()'s own
+     full-width SVG plot (.graph-plot/.graph-axis/.graph-curve below),
+     which needs real width to be readable, not a small inline glyph —
+     so it always drops to its own row under the expression/"=", the
+     same way a graph line's own plot sits under its "y =" field. */
+  .result-curve {
+    display: block;
+    margin-top: 8px;
+  }
   /* The actual bug fix for all four result widgets just above: mathquill.css's
      own ".mq-root-block { width: 100%; }" (written for the ordinary MathQuill
      usage of a small bordered field box that should simply fill ITS OWN
@@ -3129,14 +3142,29 @@
         if (usesLeft) eat("\\right)"); else eat(")");
         return fn(n);
       }
-      // Captures the raw, unevaluated text of one solve(...) argument —
-      // up to the next top-level "," or the call's own closing paren,
-      // tracking (), {}, and \left(/\right) depth so a nested comma or
-      // paren (inside a \frac, a nested call, ...) doesn't end it early.
-      // Needed because solve()'s first argument (the equation) contains
-      // the very variable being solved for, which isn't bound to
-      // anything yet — it can't be evaluated eagerly the way every
-      // other builtin's arguments are via parseExpr().
+      // Captures the raw, unevaluated text of one solve(...)/odesolve(...)
+      // argument — up to the next top-level "," or the call's own
+      // closing paren, tracking (), {}, [], and \left(/\right)/
+      // \left[/\right] depth so a nested comma or bracket (inside a
+      // \frac, a nested call, an inline matrix literal like "[0,1]", ...)
+      // doesn't end it early. Needed because solve()'s first argument
+      // (the equation) contains the very variable being solved for,
+      // which isn't bound to anything yet — it can't be evaluated
+      // eagerly the way every other builtin's arguments are via
+      // parseExpr(). The "[]"/\left[\right] tracking was added for
+      // odesolve()'s own `ics` argument (TODO.md's "higher-order
+      // differential equations" item) — an inline matrix literal like
+      // "[0,1,0]" has top-level-looking commas of its OWN that aren't
+      // argument separators at all; caught live (not anticipated by
+      // design) when a first odesolve() test threw "matrix literal:
+      // missing closing ]" because this function was handing back only
+      // "[0" as the ics argument, having stopped at the comma INSIDE
+      // the brackets. Fixed here, at the shared helper, rather than as
+      // an odesolve-specific special case — strictly more correct for
+      // solve() too (its own equation argument could in principle
+      // contain a bracket literal the same way), and zero regression
+      // risk, since nothing before this depended on "[" being treated
+      // as an ordinary, non-depth-affecting character.
       function captureRawArg() {
         var start = pos, depth = 0;
         while (pos < src.length) {
@@ -3145,8 +3173,10 @@
           if (depth === 0 && src.startsWith("\\right)", pos)) break;
           if (src.startsWith("\\left(", pos)) { depth++; pos += 6; continue; }
           if (src.startsWith("\\right)", pos)) { depth--; pos += 7; continue; }
-          if (src[pos] === "(" || src[pos] === "{") { depth++; pos++; continue; }
-          if (src[pos] === ")" || src[pos] === "}") { depth--; pos++; continue; }
+          if (src.startsWith("\\left[", pos)) { depth++; pos += 6; continue; }
+          if (src.startsWith("\\right]", pos)) { depth--; pos += 7; continue; }
+          if (src[pos] === "(" || src[pos] === "{" || src[pos] === "[") { depth++; pos++; continue; }
+          if (src[pos] === ")" || src[pos] === "}" || src[pos] === "]") { depth--; pos++; continue; }
           pos++;
         }
         return src.slice(start, pos);
@@ -5944,6 +5974,108 @@
       seg.el.after(wrap);
       seg.resultEl = wrap;
     }
+
+    // Renders an odesolve()-valued "=" result (TODO.md's "higher-order
+    // differential equations" item, Phase 1) as a plotted curve — same
+    // "append a DOM sibling of the line's own field" placement
+    // convention as the matrix/formula/quantity/error widgets above,
+    // but a block-level plot area rather than an inline span (see
+    // .result-curve's own CSS comment for why). Reuses renderGraph()'s
+    // own SVG approach wholesale (plain <svg>/<polyline>, no canvas, no
+    // plotting library, monochrome currentColor styling via the exact
+    // same .graph-plot/.graph-axis/.graph-curve classes a graph line's
+    // own SVG already uses) with one deliberate difference: renderGraph()
+    // has a fixed x-domain (GRAPH_DOMAIN) and only auto-scales y, but an
+    // odesolve() curve has no such fixed domain to reuse — both axes are
+    // auto-scaled here, from the actual finite sampled points (with the
+    // same 10%-padding convention already used for renderGraph()'s own
+    // y-axis), not from the call's raw x0/xn arguments directly. This
+    // also naturally handles a curve that was cut short by a mid-range
+    // singularity (see parseOdesolveCall()'s own comment): the x-axis
+    // just auto-scales to whatever sub-range actually got plotted.
+    // `points` may contain `null` gaps (renderGraph()'s own convention,
+    // reused unchanged) — a run of consecutive plottable points becomes
+    // one <polyline>, a gap ends the current one and starts a new one on
+    // the far side, identical segment-flushing loop to renderGraph()'s.
+    function buildCurveResultEl(points) {
+      var wrap = document.createElement("div");
+      wrap.className = "result-curve";
+      var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "graph-plot");
+      svg.setAttribute("viewBox", "0 0 600 300");
+      wrap.appendChild(svg);
+
+      var finitePts = [];
+      for (var fp = 0; fp < points.length; fp++) if (points[fp]) finitePts.push(points[fp]);
+      if (finitePts.length === 0) return wrap; // nothing plottable yet; an empty plot area
+
+      var xs = finitePts.map(function (p) { return p[0]; });
+      var ys = finitePts.map(function (p) { return p[1]; });
+      var xMin = Math.min.apply(null, xs), xMax = Math.max.apply(null, xs);
+      var yMin = Math.min.apply(null, ys), yMax = Math.max.apply(null, ys);
+      if (xMin === xMax) { xMin -= 1; xMax += 1; } // a single plottable point still gets visible room
+      if (yMin === yMax) { yMin -= 1; yMax += 1; } // a flat curve still gets visible room
+      var xPad = (xMax - xMin) * 0.1, yPad = (yMax - yMin) * 0.1;
+      xMin -= xPad; xMax += xPad; yMin -= yPad; yMax += yPad;
+
+      var W = 600, H = 300;
+      function toPx(px, py) {
+        return [((px - xMin) / (xMax - xMin)) * W, H - ((py - yMin) / (yMax - yMin)) * H];
+      }
+
+      // Unlike renderGraph()'s always-in-view vertical axis (its domain
+      // is fixed and symmetric around 0), an auto-scaled x-range might
+      // not actually reach 0 at all (e.g. solving from x0=5 onward) —
+      // so both axis lines are conditional here, mirroring the rule
+      // renderGraph() already applies to its own (also-conditional)
+      // horizontal axis.
+      if (xMin <= 0 && 0 <= xMax) {
+        var ox = toPx(0, 0)[0];
+        appendGraphLine(svg, ox, 0, ox, H);
+      }
+      if (yMin <= 0 && 0 <= yMax) {
+        var oy = toPx(0, 0)[1];
+        appendGraphLine(svg, 0, oy, W, oy);
+      }
+
+      var segment = [];
+      function flushSegment() {
+        if (segment.length > 1) {
+          var poly = document.createElementNS(svg.namespaceURI, "polyline");
+          poly.setAttribute("points", segment.map(function (pt) {
+            var px = toPx(pt[0], pt[1]);
+            return px[0] + "," + px[1];
+          }).join(" "));
+          poly.setAttribute("class", "graph-curve");
+          svg.appendChild(poly);
+        }
+        segment = [];
+      }
+      for (var j = 0; j < points.length; j++) {
+        if (points[j]) segment.push(points[j]);
+        else flushSegment();
+      }
+      flushSegment();
+      return wrap;
+    }
+    function appendCurveResult(line, points) {
+      var wrap = buildCurveResultEl(points);
+      line.el.appendChild(wrap);
+      line.resultCurveEl = wrap;
+      // See .has-result's own CSS comment (near .result-matrix/.result-
+      // formula/.result-quantity/.result-error) for why this is here.
+      line.el.classList.add("has-result");
+    }
+    // Text-field counterpart — see appendFormulaResultInline()'s own
+    // comment, same pattern: tracked on seg.resultEl, the single field
+    // every inline result kind (matrix/formula/quantity/error/curve)
+    // shares, since one segment can only ever show one result widget at
+    // a time.
+    function appendCurveResultInline(seg, points) {
+      var wrap = buildCurveResultEl(points);
+      seg.el.after(wrap);
+      seg.resultEl = wrap;
+    }
     // Pulls a human-readable string out of whatever evaluateLatex()/
     // differentiate()/integrate()/runProgram() threw. Every real throw
     // site in this file throws a genuine Error with a specific .message
@@ -5983,6 +6115,70 @@
       var n = mathField.__controller.cursor.parent;
       while (n) {
         if (n.ctrlSeq === "\\left[") return true;
+        n = n.parent;
+      }
+      return false;
+    }
+    // odesolve()'s own rhsEquation argument needs a literal "=" (TODO.md's
+    // "higher-order differential equations" item — "y''=f(x,y,y')" has
+    // exactly one top-level "="), but the global keydown listener below
+    // unconditionally intercepts EVERY typed "=" on an ordinary math
+    // line and routes it into insertChar()'s own evaluate-and-append
+    // branch instead — a gap this feature's own design didn't
+    // anticipate (TODO.md's spec only worked through the GRAMMAR side of
+    // "=", never the keyboard path that would have to get a literal one
+    // into the field in the first place). Caught live, not in design:
+    // typing "odesolve(y'" then "=" immediately tried to evaluate that
+    // unfinished fragment instead of typing "=" into it.
+    //
+    // Mirrors cursorInsideBracketLiteral() just above exactly, not just
+    // in spirit: confirmed empirically (a throwaway CDP session, reading
+    // mathField.__controller.cursor.parent's own ancestor chain right
+    // after typing "odesolve(y'") that a typed "(" — even a perfectly
+    // ordinary one, not a special command — auto-pairs into the SAME
+    // kind of bracket node a typed "[" does, with its own ctrlSeq set to
+    // "\left(" (mirroring "\left[" exactly). So this walks the cursor's
+    // ancestor chain the identical way, just checking for "\left(". The
+    // one genuinely new piece "[" never needed: telling odesolve's OWN
+    // call paren apart from any other, unrelated parenthesized
+    // expression (a plain "(2+3)" has the exact same "\left(" ctrlSeq,
+    // and must NOT get this literal-"=" treatment) — done by walking
+    // the found bracket's own LEFT SIBLING chain (MathQuill's internal
+    // node[-1] link — confirmed empirically the same way, each typed
+    // letter is its own sibling node with a single-character ctrlSeq)
+    // for exactly 8 characters and checking they spell "odesolve"
+    // immediately before this specific paren, not any other.
+    //
+    // An EARLIER version of this function scanned mathField.latex()'s
+    // own TEXT instead (bracket/paren depth via a tagged stack) — wrong
+    // for the exact reason cursorInsideBracketLiteral()'s own comment
+    // above already warns about and this function's first draft still
+    // fell into anyway: MathQuill auto-pairs a typed "(" with ")"
+    // immediately, so the whole latex() STRING is already balanced the
+    // instant you're inside the parens — a textual scan of the whole
+    // string sees the auto-inserted "\right)" too (even though the
+    // cursor hasn't "reached" it yet) and concludes the call is already
+    // closed. Caught live: typing "odesolve(y'" then "=" still
+    // triggered evaluate-and-append on the unfinished fragment, because
+    // the text-scanning version saw the matching "\right)" already
+    // present in the string and returned false. Fixed by switching to
+    // this cursor-position-aware structural walk instead, the same fix
+    // shape the pre-existing comment above already prescribes for
+    // exactly this situation.
+    function cursorMidOdesolveCall(mathField) {
+      var n = mathField.__controller.cursor.parent;
+      while (n) {
+        if (n.ctrlSeq === "\\left(") {
+          var chars = "", sib = n[-1], count = 0;
+          while (sib && count < 8) {
+            var t = sib.ctrlSeq;
+            if (!t || t.length !== 1) break; // only plain single-letter nodes count
+            chars = t + chars;
+            sib = sib[-1];
+            count++;
+          }
+          if (chars === "odesolve") return true;
+        }
         n = n.parent;
       }
       return false;
@@ -6094,15 +6290,22 @@
             // the same stale-widget cleanup, or the old message would
             // keep sitting there next to a now-different expression.
             if (line.resultErrorEl) { line.resultErrorEl.remove(); line.resultErrorEl = null; }
+            // A plotted-curve widget (see appendCurveResult(), TODO.md's
+            // "higher-order differential equations" item) is the exact
+            // same kind of DOM sibling as the four above — editing a
+            // line that showed an odesolve() curve needs the same
+            // stale-widget cleanup, or the old plot would keep sitting
+            // there next to a now-different expression.
+            if (line.resultCurveEl) { line.resultCurveEl.remove(); line.resultCurveEl = null; }
             // Drop .has-result (see its own CSS comment near
             // .result-matrix/.result-formula/.result-quantity/.result-error)
             // once every result widget above is actually gone — not
             // unconditionally on every edit — so a line with, say, a
             // matrix result that then also picks up... (it can't
-            // actually hold two at once, but the four checks above are
-            // independent) never drops the class while one of the four
+            // actually hold two at once, but the five checks above are
+            // independent) never drops the class while one of the five
             // might still be showing.
-            if (!line.resultMatrixEl && !line.resultFormulaEl && !line.resultQuantityEl && !line.resultErrorEl) {
+            if (!line.resultMatrixEl && !line.resultFormulaEl && !line.resultQuantityEl && !line.resultErrorEl && !line.resultCurveEl) {
               line.el.classList.remove("has-result");
             }
             completionOnFieldEdited(mathField);
@@ -6593,7 +6796,12 @@
             if (progLine.resultFormulaEl) { progLine.resultFormulaEl.remove(); progLine.resultFormulaEl = null; }
             if (progLine.resultQuantityEl) { progLine.resultQuantityEl.remove(); progLine.resultQuantityEl = null; }
             if (progLine.resultErrorEl) { progLine.resultErrorEl.remove(); progLine.resultErrorEl = null; }
-            if (!progLine.resultMatrixEl && !progLine.resultFormulaEl && !progLine.resultQuantityEl && !progLine.resultErrorEl) {
+            // A plotted-curve widget (see appendCurveResult(), TODO.md's
+            // "higher-order differential equations" item) is the exact
+            // same kind of DOM sibling as the four above — same
+            // stale-widget cleanup, same reasoning.
+            if (progLine.resultCurveEl) { progLine.resultCurveEl.remove(); progLine.resultCurveEl = null; }
+            if (!progLine.resultMatrixEl && !progLine.resultFormulaEl && !progLine.resultQuantityEl && !progLine.resultErrorEl && !progLine.resultCurveEl) {
               progLine.el.classList.remove("has-result");
             }
             completionOnFieldEdited(field);
@@ -8020,7 +8228,13 @@
     function f2SpecialChar(ch) {
       var ctx = f2ActiveContext();
       if (ctx && ctx.kind === "line") {
-        if (ch === "=" && ctx.line.type === "graph") return;
+        // Same odesolve()-needs-a-literal-"=" exception as the keyboard
+        // path (see cursorMidOdesolveCall()'s own comment) — clicking
+        // this same "=" item from the menu while mid-typing odesolve()'s
+        // own equation needs the identical fallthrough-to-literal
+        // behavior, not a second, divergent rule.
+        if (ch === "=" && (ctx.line.type === "graph" ||
+            (ctx.line.type === "math" && cursorMidOdesolveCall(ctx.line.mathField)))) return;
         insertChar(ctx.line, ch);
         return;
       }
@@ -8038,7 +8252,7 @@
           var topStmts = pf.progLine.statements;
           var isLastTopLevel = pf.role === "expr" && topStmts.length > 0 &&
             topStmts[topStmts.length - 1] === pf.stmt;
-          if (isLastTopLevel && !pf.progLine.fnName) {
+          if (isLastTopLevel && !pf.progLine.fnName && !cursorMidOdesolveCall(pf.field)) {
             var capturedLatex = pf.field.latex();
             pf.field.moveToRightEnd();
             pf.field.typedText("=");
@@ -8054,7 +8268,7 @@
           insertChar({ mathField: seg.field }, ch);
           return;
         }
-        if (ch === "=") {
+        if (ch === "=" && !cursorMidOdesolveCall(seg.field)) {
           var tExprLatex = seg.field.latex();
           var tLhsSoFar = parseDefinitionLHS(tExprLatex);
           var tToEval = (tLhsSoFar && tLhsSoFar.rest.indexOf(":=") === 0) ? tLhsSoFar.rest.slice(2) : tExprLatex;
@@ -9103,7 +9317,12 @@
           var topStmts = pf.progLine.statements;
           var isLastTopLevel = pf.role === "expr" && topStmts.length > 0 &&
             topStmts[topStmts.length - 1] === pf.stmt;
-          if (isLastTopLevel && !pf.progLine.fnName) {
+          // Same odesolve()-needs-a-literal-"=" exception as the ordinary
+          // math-line path just below (see cursorMidOdesolveCall()'s own
+          // comment) — without it, typing odesolve(...)'s own equation
+          // as a program's bare-result LAST statement would hit the
+          // exact same premature-evaluate gap.
+          if (isLastTopLevel && !pf.progLine.fnName && !cursorMidOdesolveCall(pf.field)) {
             e.preventDefault(); e.stopImmediatePropagation();
             var capturedLatex = pf.field.latex();
             pf.field.moveToRightEnd();
@@ -9157,7 +9376,7 @@
           insertChar({ mathField: tSeg.field }, e.key);
           return;
         }
-        if (e.key === "=") {
+        if (e.key === "=" && !cursorMidOdesolveCall(tSeg.field)) {
           e.preventDefault(); e.stopImmediatePropagation();
           // Same "define-and-immediately-show on one line" stripping
           // insertChar()'s own "=" branch already does (see its own
@@ -9276,8 +9495,16 @@
       // otherwise just type a literal semicolon, "$"/"#" would otherwise
       // just type those literal characters) that we override here, via
       // the same insertChar() used for buffered replay.
+      //
+      // "=" gets one more exception beyond the graph-line one: odesolve()'s
+      // own rhsEquation argument needs a literal "=" typed into the field
+      // (see cursorMidOdesolveCall()'s own comment for the live gap this
+      // closes) — un-intercepted here, exactly the same way a graph
+      // line's own field already lets "=" through, so MathQuill's
+      // default (type it literally) runs instead.
+      var isOdesolveEquals = e.key === "=" && hostLine.type === "math" && cursorMidOdesolveCall(hostLine.mathField);
       if (e.key === ":" || e.key === ";" || e.key === "\\" || e.key === "|" || e.key === "$" || e.key === "#" ||
-          (e.key === "=" && hostLine.type !== "graph")) {
+          (e.key === "=" && hostLine.type !== "graph" && !isOdesolveEquals)) {
         e.preventDefault(); e.stopImmediatePropagation();
         insertChar(hostLine, e.key);
       }

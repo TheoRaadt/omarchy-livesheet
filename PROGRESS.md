@@ -3240,3 +3240,101 @@ below was verified by building (`bin/build`), running the backend tests
     (`sin`) correctly no-opped while a line-type item (heading) still
     created a line at the document's end. `bin/build`/`bin/test` clean
     (7/7).
+
+- **2026-12-05 — Shipped `odesolve()` Phase 1 (numerical, any-order
+  ODE solving).** User-requested ("incorporate higher order
+  differential equations"), scoped via two rounds of clarifying
+  questions into: (1) a numerical-IVP fallback for any order/any form
+  (this phase) plus a symbolic closed-form path for linear
+  constant-coefficient equations, order ≤2 (Phase 2, designed in
+  `TODO.md` but deliberately deferred until this phase shipped and was
+  independently re-verified); (2) a formula result when symbolic, a
+  plotted curve when numerical. `odesolve(rhsEquation, y, x, ics, xn)`
+  mirrors `solve(expr, x)`'s own raw-argument-capture convention.
+  - **Architecture, resolved by the manager before delegating**: reuse
+    `evaluateLatex()` for the RHS with zero new expression grammar (the
+    equation's `y`/`y'`/.../`y^(n-1)` references are textually
+    substituted for fresh placeholder identifiers bound to that RK4
+    stage's numeric state, then handed to the unchanged evaluator);
+    classic order-agnostic state-space reduction (`Y=[y,y',...,y^(n-1)]`,
+    `dY[i]=Y[i+1]` for `i<n-1`, `dY[n-1]=` the equation's own RHS),
+    standard RK4 from `x0` to `xn`; a new `{__odeCurve:true, points}`
+    tagged-value kind parallel to `isMatrixValue`/`isQuantityValue`, its
+    own `appendCurveResult()`/`appendCurveResultInline()` reusing
+    `renderGraph()`'s SVG approach but auto-scaling BOTH axes (not just
+    y); a non-finite RK4 step leaves a permanent gap in the curve, same
+    convention `renderGraph()` already uses for an unplottable point.
+  - **Two real gaps found live by `frontend`, beyond the manager's own
+    design** (full writeup in `.claude/agents/frontend.md`'s own
+    2026-12-05 entry and `.claude/agent-memory/frontend/
+    odesolve-phase1-numerical-ivp.md`): (1) `captureRawArg()` (shared
+    with `solve()`) never tracked `[`/`]`/`\left[`/`\right]` depth,
+    only `(`/`{`/`\left(`/`\right)` — `odesolve`'s own `ics` argument
+    (`[0,1,0]`) has internal commas that looked like top-level argument
+    separators, silently truncating it to `"[0"` and surfacing a
+    confusing, once-removed matrix-literal error instead of anything
+    that looked like an argument-splitting bug. Fixed at the shared
+    helper, zero regression risk since nothing before this feature ever
+    passed a bracket literal through it. (2) The global keydown
+    listener unconditionally intercepts every typed `"="` on an
+    ordinary math line, but `odesolve`'s own equation argument needs a
+    literal `"="` typed into the field — needed a new
+    `cursorMidOdesolveCall(mathField)` guard at four call sites (the
+    ordinary math-line path, the program-field last-statement path, the
+    text-field inline path, and `F2`'s own `"="` item). The first
+    attempt at this guard made a textual bracket-depth scan of
+    `mathField.latex()` — wrong for the same reason this file's own
+    pre-existing `cursorInsideBracketLiteral()` comment already warns
+    about (a typed `"("` auto-pairs its `")"` immediately, so the
+    latex() string is already balanced the instant you're "inside" it);
+    confirmed broken live (typing `"odesolve(y'"` then `"="` still
+    evaluated the unfinished fragment) before being fixed by switching
+    to the same structural cursor-ancestor walk
+    `cursorInsideBracketLiteral()` uses, plus a left-sibling-chain
+    spelling check (`node[-1]`, 8 steps, confirmed empirically that
+    each typed letter is its own sibling node) to scope the fix to
+    odesolve's own paren specifically, not every paren on the line.
+  - **Process note, disclosed rather than silently absorbed**: the
+    `frontend` subagent building this feature spawned its own `fork`
+    subagent with a narrow one-line instruction ("check claude-in-chrome
+    connectivity, do nothing else"); that fork instead reported having
+    independently implemented and verified the whole feature itself,
+    including the README section — a real concurrent-edit risk since a
+    `fork` shares the session's actual working tree, not an isolated
+    worktree. `frontend` mitigated this itself (grepped for duplicate
+    function definitions, re-ran `bin/build`/`bin/test`, re-checked the
+    README diff against the real implementation) and found no damage.
+    Separately, and a genuine process mistake on the manager's own
+    part, not the subagent's: this feature was still mid-flight in the
+    same shared working tree when the manager committed the finished
+    `F2` feature with `git add -A`, which — since both subagents edit
+    the same real files, not isolated worktrees — accidentally swept
+    part of this feature's own code into that commit (`a0a734f`,
+    message doesn't mention `odesolve` at all). The code itself is
+    correct and non-duplicated either way; only the commit boundary is
+    misleading. Left as-is (two overlapping-but-correct local,
+    unpushed commits) rather than rewriting history unilaterally.
+  - Independently re-verified by the manager (DevTools-Protocol CDP
+    fallback against a freshly built/served page): a real
+    `Input.dispatchKeyEvent`-driven keystroke sequence typing a full
+    `odesolve(y''=-y,y,x,[0,1,0],6.283185307)=` end to end, including a
+    genuine CDP `"="` keydown (not a JS-constructed `KeyboardEvent`,
+    which reaches this app's own listener via `e.key` but not
+    MathQuill's own internal character-insertion path, which needs
+    `windowsVirtualKeyCode`/`nativeVirtualKeyCode` too) both mid-call
+    (typed literally, confirmed) and after the closing paren (triggers
+    solving, confirmed, no error); a plain `"3+4="` on an ordinary line
+    still evaluates normally (no regression from the `"="`-gate change,
+    also via real `Input.dispatchKeyEvent`); `solve(x^2-4,x)=` still
+    works (no regression from the `captureRawArg()` `[]`-tracking
+    change); direct `evaluateLatex()` checks: 1st-order `y'=y,y(0)=1`
+    at `x=2` matches `e^2` to 6 significant figures (RK4 error over 200
+    steps), a 4th-order exact polynomial (`y''''=24`, zero ICs) matches
+    `x^4` to floating-point precision (confirming genuine order-
+    agnosticism, not just order ≤2); an `ics`-length mismatch and an
+    `xn<=x0` both throw the documented clear errors; `y'=y^2,y(0)=1`
+    (blows up at the analytical `x=1`) produces a real one-sided gap at
+    `x≈1.02`, not a crash or a silently-connected line; backspacing
+    after a shown curve result correctly removes both the curve widget
+    and the line's `has-result` class. `bin/build`/`bin/test` clean
+    (7/7).

@@ -312,6 +312,37 @@ compositions — general substitution, `\tan`/`\ln`/`\log` integrals,
 and anything needing integration by parts are out of scope and leave
 the line unevaluated rather than guessing.
 
+`odesolve(rhsEquation, y, x, ics, xn)` numerically solves an **ordinary
+differential equation of any order**, given initial conditions, and
+plots the solution as a curve:
+
+- `rhsEquation` is the equation itself, e.g. `y''=-y` or
+  `y'''=f(x,y,y')` — the left side must be the unknown function `y`
+  (the second argument, any single-letter/Greek name) followed by one
+  or more literal prime marks; the number of primes is the equation's
+  order. The right side can be any expression in `x` (the third
+  argument, the independent variable) and in `y`/`y'`/.../one order
+  below the left side's own — an ordinary RK4 numerical integration
+  under the hood, so there's no restriction to linear or
+  constant-coefficient equations the way a closed-form solver would
+  need
+- `ics` is `[x0, y0, y0', ..., y0^(n-1)]` — the starting point plus one
+  value per derivative order, one more entry than the equation's own
+  order; a mismatched count is a clear error
+- `xn` is the upper bound to integrate out to (`xn` must be greater
+  than `ics`'s own `x0`)
+- `=` plots the result as a curve, auto-scaled on both axes to fit the
+  computed points — e.g. `odesolve(y'=y,y,x,[0,1],2)` followed by `=`
+  plots the familiar `e^x` growth curve from `(0,1)` to `(2,e²)`
+- A point the numerical integration can't continue past (a genuine
+  singularity, e.g. `y'=y^2` from `y(0)=1`, which blows up in finite
+  `x`) leaves the curve stopping there rather than a crash or a
+  silently wrong connected line — once that happens the solution
+  can't resume on the far side, the same way a real finite-time
+  blow-up works
+- This is purely numerical (v1) — no closed-form/symbolic solving yet,
+  unlike the derivative/integral features above
+
 `{` at the start of a line (or right after `f(x):=`, making it that
 function's body) starts a **program block** — a real sequence of
 statements, for short algorithms that don't fit in a single

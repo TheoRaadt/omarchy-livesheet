@@ -1217,3 +1217,76 @@ the ones below already were.
      the separate "Insert matrix" button) than mirroring the keyboard's
      own inherent ambiguity would be, but it's real new behavior with
      no keyboard equivalent at that one specific starting state.
+- **2026-12-05** — Built `odesolve()` Phase 1 (numerical IVP solving,
+  any order, TODO.md's "higher-order differential equations" item).
+  Two real, design-unanticipated gaps, both caught only by live
+  testing (not by the Node-level copy of the pure RK4/substitution
+  logic, which passed throughout and never would have shown either):
+  1. **`captureRawArg()` (shared with `solve()`) never tracked `[`/`]`/
+     `\left[`/`\right]` depth at all** — only `(`/`{`/`\left(`/`\right)`.
+     `odesolve`'s own `ics` argument is naturally written as an inline
+     matrix literal (`[0,1,0]`), whose internal commas look exactly
+     like top-level argument separators to a scanner that doesn't know
+     brackets exist — `odesolve(y'=y,y,x,[0,1],1)`'s `ics` arg got
+     silently truncated to `"[0"`, which then threw a confusing,
+     once-removed `"matrix literal: missing closing ]"` inside
+     `evalSub()` rather than anything that looked like an argument-
+     splitting bug. Fixed at the shared helper (now tracks `[]` the
+     same way it already tracked `()`/`{}`) rather than as an
+     odesolve-specific special case — zero regression risk, since
+     nothing before this feature ever passed a bracket literal through
+     `captureRawArg()` at all.
+  2. **A new, genuinely different instance of the exact trap this
+     file's OWN `cursorInsideBracketLiteral()` comment already warns
+     about, re-discovered rather than avoided despite having read that
+     comment**: `odesolve`'s equation argument needs a literal `"="`
+     typed into the field (`y''=f(x,y,y')`), but the global keydown
+     listener intercepts EVERY typed `"="` on an ordinary math line
+     unconditionally (routing it into `insertChar()`'s evaluate-and-
+     append branch) — a gap TODO.md's own design never worked through,
+     since it only specified the GRAMMAR side of `"="`, not the
+     keyboard path that has to get a literal one into the field first.
+     The fix needed a `cursorMidOdesolveCall(mathField)` guard, mirrored
+     after `cursorInsideBracketLiteral()` — and the FIRST attempt at
+     writing it made exactly the mistake that function's own comment
+     calls out: it scanned `mathField.latex()`'s whole TEXT with a
+     bracket-depth stack, which is wrong for the identical reason — a
+     typed `"("` auto-pairs its closing `")"` immediately, so the
+     latex() STRING is already fully balanced the instant you're
+     "inside" it; a textual depth-scan sees the auto-inserted
+     `"\right)"` (even though the cursor hasn't reached it yet) and
+     concludes the call is already closed. Confirmed broken live (not
+     from re-reading the code): typing `"odesolve(y'"` then `"="` still
+     evaluated the unfinished fragment. Root-caused by checking, in a
+     throwaway CDP session, what `mathField.__controller.cursor.parent`
+     actually looks like right after typing `"odesolve(y'"` — a typed
+     `"("`, even an ordinary one (not a special command), auto-pairs
+     into the SAME kind of bracket node a typed `"["` does, with its
+     own `ctrlSeq === "\\left("` (mirroring `"\\left["` exactly), so the
+     SAME structural cursor-ancestor walk `cursorInsideBracketLiteral()`
+     already uses works here unchanged, just checking a different
+     `ctrlSeq`. Telling odesolve's OWN call paren apart from any other
+     unrelated `"(...)"` (which has the identical `ctrlSeq`) needed one
+     more structural trick, also confirmed empirically rather than
+     assumed: each typed LETTER is its own sibling node in MathQuill's
+     internal linked list, reachable via `node[-1]` (left sibling) —
+     walking that chain from the bracket node for exactly 8 steps and
+     checking the collected `ctrlSeq`s spell `"odesolve"` is what scopes
+     the fix to odesolve's own paren specifically, not every paren on
+     the line. Lesson under the lesson: having a documented pitfall
+     already written down in the file (and even quoting it correctly in
+     a comment, as the first draft here did — "unlike a typed '[', a
+     typed '(' ... is structurally indistinguishable... there's no
+     special ctrlSeq to walk up to", which turned out to be flatly
+     wrong) doesn't mean the next instance of it gets caught without
+     dedicated live testing — verify the SPECIFIC empirical claim
+     ("there's no special ctrlSeq for a plain paren") before relying on
+     it to justify a structurally different, weaker approach, even when
+     the general shape of the trap is already familiar.
+  3. Confirmed via a dedicated throwaway MathQuill check (the required
+     first empirical step before writing ANY LHS-order-detection logic)
+     that a typed `"'"` emits a literal, bare apostrophe character in
+     `.latex()` — `y'''=f(x,y,y')` reads back as
+     `"y'''=f\left(x,y,y'\right)"`, no `\prime`, no wrapping — making
+     the order-detection check a plain string comparison exactly as
+     hoped, with zero surprises once that one fact was confirmed.
