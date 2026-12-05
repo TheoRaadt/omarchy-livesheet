@@ -251,3 +251,17 @@ stderr for `"CONSOLE"` to see what actually happened in-page.
   assume a shortcut that works after typing-then-backspacing a
   throwaway character also works as the literal first keystroke; test
   both cases explicitly.
+- **Don't eyeball a `computer` tool click's coordinates off a
+  screenshot and assume it landed.** A fresh empty `.line.pending` div
+  sits lower than its line's visual top (confirmed: a screenshot
+  "looked like" the line started around y=20-30, but
+  `getBoundingClientRect()` put its actual top at y=50) — clicking
+  above it focuses nothing, and a subsequent `type` action then goes
+  nowhere (no MathQuill field ever gets created, `document.
+  activeElement` stays `BODY`) while still returning a success message,
+  since the tool reports that it dispatched the keystrokes, not that
+  anything meaningful received them. Always get the target's own
+  `getBoundingClientRect()` via `javascript_tool` first and click a
+  coordinate actually inside it, then confirm with `document.
+  activeElement.className` before trusting a `type` call that follows
+  — don't infer success from the click/type calls' own return values.

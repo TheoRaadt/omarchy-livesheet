@@ -565,6 +565,81 @@
     cursor: pointer;
     padding: 4px 8px;
   }
+  /* F2 insertion menu (openF2Menu()/closeF2Menu() below) — a second,
+     INDEPENDENT panel from F1's help overlay above, built from the
+     exact same visual family (same --bg/--ink theming, same border/
+     header/close-button conventions) but genuinely floats instead of
+     docking: position: fixed with its own visible border/shadow, and
+     — unlike body.help-open's padding-right rule — nothing here ever
+     changes #notebook's own layout width. Anchored top-LEFT (not
+     right, where F1 already docks) specifically so the two panels
+     don't typically overlap when both are open at once, per this
+     feature's own TODO.md note that exact placement just needs to
+     avoid the common case, not guarantee it for every window size.
+     z-index above the help overlay's 2000 so F2 (opened more
+     recently, on demand, to click something) always reads as the
+     topmost layer if the two ever do visually overlap. */
+  .f2-overlay {
+    position: fixed;
+    top: 50px;
+    left: 40px;
+    width: 420px;
+    max-height: calc(100vh - 90px);
+    z-index: 2050;
+    background: var(--bg, #0e0e10);
+    color: var(--ink, #e6e6e6);
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    box-shadow: 0 10px 36px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+  }
+  .f2-overlay[hidden] { display: none; }
+  .f2-panel {
+    max-height: calc(100vh - 90px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 16px 20px 20px;
+    outline: none;
+    position: relative;
+  }
+  .f2-panel h2 { margin: 0 0 2px; font-size: 1.1em; }
+  .f2-panel .f2-hint { opacity: 0.7; font-size: 0.85em; margin: 0 0 1em; }
+  .f2-panel h3 {
+    margin: 1.1em 0 0.4em;
+    font-size: 0.98em;
+    border-bottom: 1px solid currentColor;
+    padding-bottom: 2px;
+  }
+  .f2-panel p.f2-sub { font-size: 0.82em; opacity: 0.75; margin: 0 0 0.5em; }
+  .f2-row { margin: 0 0 0.6em; line-height: 1.9; }
+  /* Each construct is its own clickable pill, same monospace/pill look
+     as F1's <code> tags so the two panels read as one family — see
+     openF2Menu()'s own comment for why mousedown (not click) is where
+     focus-preservation actually has to happen. */
+  .f2-item {
+    font-family: Menlo, Consolas, monospace;
+    font-size: 0.86em;
+    background: rgba(128, 128, 128, 0.18);
+    color: var(--ink, #e6e6e6);
+    border: 1px solid rgba(128, 128, 128, 0.4);
+    border-radius: 4px;
+    padding: 2px 7px;
+    margin: 0 4px 4px 0;
+    cursor: pointer;
+  }
+  .f2-item:hover { background: rgba(128, 128, 128, 0.32); }
+  .f2-close {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    background: none;
+    border: none;
+    color: var(--ink, #e6e6e6);
+    font-size: 1.4em;
+    line-height: 1;
+    cursor: pointer;
+    padding: 4px 8px;
+  }
 </style>
 </head>
 <body>
@@ -725,11 +800,228 @@
         <tr><td><code>Ctrl+Q</code></td><td>Quit</td></tr>
         <tr><td><code>Ctrl+L</code></td><td>Toggle paper/dark look (session-only)</td></tr>
         <tr><td><code>F1</code></td><td>Toggle this help overlay</td></tr>
-        <tr><td><code>Esc</code></td><td>Close this help overlay</td></tr>
+        <tr><td><code>F2</code></td><td>Toggle the clickable insertion menu — the mouse-driven twin of every construct above</td></tr>
+        <tr><td><code>Esc</code></td><td>Close whichever of F1/F2's panels is open (F2 first, if both are)</td></tr>
         <tr><td><code>Shift+↓</code> / <code>Shift+↑</code></td><td>Select a run of whole lines</td></tr>
         <tr><td><code>Ctrl+C</code> (2+ lines selected)</td><td>Copy the selection to the system clipboard as text — for pasting elsewhere (a bug report, a chat), not back into the notebook</td></tr>
         <tr><td><code>PageDown</code> / <code>PageUp</code></td><td>Scroll about one screenful and refocus whichever line lands near the top</td></tr>
       </table>
+    </div>
+  </div>
+  <!-- F2 insertion menu — a floating, clickable Mathcad-style palette
+       covering every construct this app implements (TODO.md's "F2"
+       item). Genuinely independent of the F1 overlay above: its own
+       open/close state (openF2Menu()/closeF2Menu()/toggleF2Menu() in
+       the script below), its own panel, no forced mutual exclusion.
+       Every button below is a plain <button class="f2-item"> with a
+       data-action (plus whatever data-* arguments that action needs)
+       that f2HandleItem() reads — see the script's own comment on
+       f2HandleItem() for the full dispatch table. Clicking one never
+       steals focus from the math field currently being edited (see
+       the panel's own mousedown listener, which preventDefault()s
+       before the click handler ever runs); every item is a SECOND way
+       to trigger something that already has its own keyboard path —
+       nothing here is new logic, just a new way to reach it. -->
+  <div id="f2-overlay" class="f2-overlay" hidden>
+    <div id="f2-panel" class="f2-panel" tabindex="-1">
+      <button id="f2-close" class="f2-close" type="button" aria-label="Close insertion menu">&times;</button>
+      <h2>Insertion menu</h2>
+      <p class="f2-hint">Click to insert at the cursor · Esc to close · F2 to toggle</p>
+
+      <h3>Headings &amp; text</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="line-heading" data-level="1">Title heading</button>
+        <button class="f2-item" data-action="line-heading" data-level="2">Paragraph heading</button>
+        <button class="f2-item" data-action="line-heading" data-level="3">Subparagraph heading</button>
+        <button class="f2-item" data-action="line-text">Text field</button>
+      </div>
+
+      <h3>Variables &amp; evaluation</h3>
+      <p class="f2-sub">Act on the currently focused math line's cursor.</p>
+      <div class="f2-row">
+        <button class="f2-item" data-action="special" data-ch=":">:= assignment</button>
+        <button class="f2-item" data-action="special" data-ch=":">Function definition</button>
+        <button class="f2-item" data-action="special" data-ch=";">Range variable (;)</button>
+        <button class="f2-item" data-action="special" data-ch="=">= evaluate</button>
+      </div>
+
+      <h3>Operators &amp; templates</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="typedtext" data-text="/">Fraction</button>
+        <button class="f2-item" data-action="special" data-ch="\">Square root</button>
+        <button class="f2-item" data-action="special" data-ch="|">Nth root</button>
+        <button class="f2-item" data-action="typedtext" data-text="!">Factorial !</button>
+      </div>
+      <p class="f2-sub">Comparisons — only inside a for/while/if condition field.</p>
+      <div class="f2-row">
+        <button class="f2-item" data-action="comparison" data-tok="&lt;" data-iscmd="0">&lt;</button>
+        <button class="f2-item" data-action="comparison" data-tok="&gt;" data-iscmd="0">&gt;</button>
+        <button class="f2-item" data-action="comparison" data-tok="=" data-iscmd="0">=</button>
+        <button class="f2-item" data-action="comparison" data-tok="\leq" data-iscmd="1">≤</button>
+        <button class="f2-item" data-action="comparison" data-tok="\geq" data-iscmd="1">≥</button>
+        <button class="f2-item" data-action="comparison" data-tok="\neq" data-iscmd="1">≠</button>
+      </div>
+
+      <h3>Common functions</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="sin">sin</button>
+        <button class="f2-item" data-action="fn" data-name="cos">cos</button>
+        <button class="f2-item" data-action="fn" data-name="tan">tan</button>
+        <button class="f2-item" data-action="fn" data-name="sec">sec</button>
+        <button class="f2-item" data-action="fn" data-name="csc">csc</button>
+        <button class="f2-item" data-action="fn" data-name="cot">cot</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="arcsin">arcsin</button>
+        <button class="f2-item" data-action="fn" data-name="arccos">arccos</button>
+        <button class="f2-item" data-action="fn" data-name="arctan">arctan</button>
+        <button class="f2-item" data-action="fn" data-name="arcsec">arcsec</button>
+        <button class="f2-item" data-action="fn" data-name="arccsc">arccsc</button>
+        <button class="f2-item" data-action="fn" data-name="arccot">arccot</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="sinh">sinh</button>
+        <button class="f2-item" data-action="fn" data-name="cosh">cosh</button>
+        <button class="f2-item" data-action="fn" data-name="tanh">tanh</button>
+        <button class="f2-item" data-action="fn" data-name="sech">sech</button>
+        <button class="f2-item" data-action="fn" data-name="csch">csch</button>
+        <button class="f2-item" data-action="fn" data-name="coth">coth</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="arcsinh">arcsinh</button>
+        <button class="f2-item" data-action="fn" data-name="arccosh">arccosh</button>
+        <button class="f2-item" data-action="fn" data-name="arctanh">arctanh</button>
+        <button class="f2-item" data-action="fn" data-name="arcsech">arcsech</button>
+        <button class="f2-item" data-action="fn" data-name="arccsch">arccsch</button>
+        <button class="f2-item" data-action="fn" data-name="arccoth">arccoth</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="ln">ln</button>
+        <button class="f2-item" data-action="fn" data-name="log">log</button>
+        <button class="f2-item" data-action="fn" data-name="exp">exp</button>
+        <button class="f2-item" data-action="fn" data-name="floor">floor</button>
+        <button class="f2-item" data-action="fn" data-name="ceil">ceil</button>
+        <button class="f2-item" data-action="fn" data-name="round">round</button>
+        <button class="f2-item" data-action="fn" data-name="mod">mod</button>
+        <button class="f2-item" data-action="fn" data-name="gcd">gcd</button>
+        <button class="f2-item" data-action="fn" data-name="lcm">lcm</button>
+      </div>
+
+      <h3>Statistics</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="mean">mean</button>
+        <button class="f2-item" data-action="fn" data-name="median">median</button>
+        <button class="f2-item" data-action="fn" data-name="mode">mode</button>
+        <button class="f2-item" data-action="fn" data-name="variance">variance</button>
+        <button class="f2-item" data-action="fn" data-name="stdev">stdev</button>
+        <button class="f2-item" data-action="fn" data-name="min">min</button>
+        <button class="f2-item" data-action="fn" data-name="max">max</button>
+        <button class="f2-item" data-action="fn" data-name="range">range</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="quantile">quantile</button>
+        <button class="f2-item" data-action="fn" data-name="percentile">percentile</button>
+        <button class="f2-item" data-action="fn" data-name="skewness">skewness</button>
+        <button class="f2-item" data-action="fn" data-name="kurtosis">kurtosis</button>
+        <button class="f2-item" data-action="fn" data-name="sum">sum</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="covariance">covariance</button>
+        <button class="f2-item" data-action="fn" data-name="correlation">correlation</button>
+        <button class="f2-item" data-action="fn" data-name="choose">choose</button>
+        <button class="f2-item" data-action="fn" data-name="permute">permute</button>
+        <button class="f2-item" data-action="fn" data-name="normpdf">normpdf</button>
+        <button class="f2-item" data-action="fn" data-name="normcdf">normcdf</button>
+      </div>
+
+      <h3>Matrices</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="line-matrix">Insert matrix</button>
+        <button class="f2-item" data-action="typedtext" data-text="[">Inline literal [...]</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="det">det</button>
+        <button class="f2-item" data-action="fn" data-name="trace">trace</button>
+        <button class="f2-item" data-action="typedtext" data-text="^T">Transpose ^T</button>
+        <button class="f2-item" data-action="typedtext" data-text="^-1">Inverse ^-1</button>
+        <button class="f2-item" data-action="fn" data-name="rank">rank</button>
+        <button class="f2-item" data-action="fn" data-name="eigenvals">eigenvals</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="row">row</button>
+        <button class="f2-item" data-action="fn" data-name="col">col</button>
+        <button class="f2-item" data-action="fn" data-name="dot">dot</button>
+        <button class="f2-item" data-action="fn" data-name="cross">cross</button>
+        <button class="f2-item" data-action="fn" data-name="norm">norm</button>
+        <button class="f2-item" data-action="fn" data-name="identity">identity</button>
+      </div>
+
+      <h3>Calculus</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="derivative">Derivative d/dx</button>
+        <button class="f2-item" data-action="integral">Indefinite integral ∫</button>
+        <button class="f2-item" data-action="special" data-ch="$">Σ sum</button>
+        <button class="f2-item" data-action="special" data-ch="#">Π product</button>
+      </div>
+
+      <h3>Programming</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="line-program">Program block</button>
+      </div>
+      <p class="f2-sub">The rest need a program field focused.</p>
+      <div class="f2-row">
+        <button class="f2-item" data-action="prog-structural" data-kind="for">for</button>
+        <button class="f2-item" data-action="prog-structural" data-kind="while">while</button>
+        <button class="f2-item" data-action="prog-structural" data-kind="if">if / otherwise</button>
+        <button class="f2-item" data-action="prog-keyword" data-kind="break">break</button>
+        <button class="f2-item" data-action="prog-keyword" data-kind="continue">continue</button>
+        <button class="f2-item" data-action="prog-keyword" data-kind="return">return</button>
+      </div>
+
+      <h3>Greek letters &amp; constants</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="cmd" data-cmd="\beta">β</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\delta">δ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\epsilon">ε</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\phi">φ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\gamma">γ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\eta">η</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\iota">ι</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\xi">ξ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\kappa">κ</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="cmd" data-cmd="\mu">μ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\nu">ν</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\omega">ω</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\pi">π</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\rho">ρ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\tau">τ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\upsilon">υ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\chi">χ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\psi">ψ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\zeta">ζ</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="cmd" data-cmd="\Gamma">Γ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Delta">Δ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Theta">Θ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Lambda">Λ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Xi">Ξ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Upsilon">Υ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Phi">Φ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Psi">Ψ</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\Omega">Ω</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="typedtext" data-text="e">e</button>
+        <button class="f2-item" data-action="cmd" data-cmd="\pi">π (constant)</button>
+      </div>
+
+      <h3>Graph</h3>
+      <div class="f2-row">
+        <button class="f2-item" data-action="line-graph">Insert 2D/3D graph</button>
+      </div>
     </div>
   </div>
   <script>
@@ -2501,6 +2793,155 @@
       throw new Error("solve: did not converge");
     }
 
+    // odesolve() (TODO.md's "higher-order differential equations" item,
+    // Phase 1 — numerical IVP solving, any order/any form). A solved
+    // curve is a tagged return value, the exact same convention
+    // isMatrixValue()/isQuantityValue() above already establish for a
+    // matrix/quantity, so evaluateAndAppend()'s own result-type dispatch
+    // (~isMatrixValue/isQuantityValue branches) just needs one more
+    // parallel check/append pair, not a new dispatch mechanism. `points`
+    // mirrors renderGraph()'s own per-sample array exactly — one entry
+    // per sampled x, a `null` wherever a step couldn't be evaluated —
+    // so the curve-rendering code further below (buildCurveResultEl())
+    // can reuse renderGraph()'s own segment-flushing drawing loop
+    // essentially unchanged, just with both axes auto-scaled instead of
+    // only y.
+    function makeOdeCurve(points) { return { __odeCurve: true, points: points }; }
+    function isOdeCurveValue(v) { return v !== null && typeof v === "object" && v.__odeCurve === true; }
+    // Same fixed-step-count convention as renderGraph()'s own
+    // GRAPH_SAMPLES (defined far below, near the graph-rendering code —
+    // this doesn't need to match it exactly, just the same "live,
+    // every-keystroke-cheap" ballpark; odesolve's own per-step cost is
+    // 4 evaluateLatex() calls (RK4's four stage evaluations) instead of
+    // 1, so this is deliberately sampled, not raised to match).
+    var ODE_SAMPLES = 200;
+    // Strips outer whitespace, then outer MATCHING brace pairs (looping,
+    // so "{{y''}}" fully unwraps), from an ODE's LHS text before
+    // comparing it against yName + a run of primes — "trim whitespace/
+    // braces" per TODO.md's own spec wording. Each candidate pair is
+    // verified to actually match each other (the opening "{" at index 0
+    // closes exactly at the final character) before stripping, so a
+    // string like "{a}+{b}" (braces that aren't a single wrapping pair)
+    // is correctly left alone rather than mis-stripped.
+    function trimOuterBraces(s) {
+      s = s.trim();
+      while (s.length >= 2 && s[0] === "{" && s[s.length - 1] === "}") {
+        var depth = 0, matchesToEnd = true;
+        for (var i = 0; i < s.length; i++) {
+          if (s[i] === "{") depth++;
+          else if (s[i] === "}") {
+            depth--;
+            if (depth === 0 && i !== s.length - 1) { matchesToEnd = false; break; }
+          }
+        }
+        if (!matchesToEnd) break;
+        s = s.slice(1, -1).trim();
+      }
+      return s;
+    }
+    // Finds every top-level (depth 0 — not nested inside (){}/
+    // \left(\right)) "=" position in `s`, same bracket-depth rules as
+    // this file's own findLastTopLevelEquals() (defined below,
+    // duplicated rather than shared for the same reason that one gives:
+    // it mutates no shared parser state, this just needs ALL matches,
+    // not only the last one) — used to enforce odesolve()'s own
+    // "rhsEquation must contain exactly one top-level =" rule.
+    function findAllTopLevelEquals(s) {
+      var depth = 0, positions = [];
+      for (var i = 0; i < s.length; ) {
+        if (s.startsWith("\\left(", i)) { depth++; i += 6; continue; }
+        if (s.startsWith("\\right)", i)) { depth--; i += 7; continue; }
+        if (s[i] === "(" || s[i] === "{") { depth++; i++; continue; }
+        if (s[i] === ")" || s[i] === "}") { depth--; i++; continue; }
+        if (depth === 0 && s[i] === "=") positions.push(i);
+        i++;
+      }
+      return positions;
+    }
+    // Picks `n` fresh single-Latin-letter placeholder tokens — "fresh,
+    // collision-checked internal placeholder identifier names" per
+    // TODO.md's own spec wording — to stand in for y/y'/.../y^(n-1) while
+    // the RHS is evaluated at each RK4 stage. Only a single Latin letter
+    // is tried (never a made-up multi-letter name): matchIdentifierAt()
+    // (this grammar's own identifier rule) never recognizes a plain
+    // multi-letter word as one token at all, so a name like "ode_y0"
+    // would silently misparse as several single-letter variables
+    // multiplied together, not a single bound placeholder — the same
+    // trap this file's own Greek-letter/compound-name lessons already
+    // document for inventing a new token outside what the grammar
+    // actually recognizes. Checked against both `vars` and `funcs` (a
+    // placeholder must not collide with either namespace) and against
+    // `reserved` (the call's own yName/xName), skipping any letter
+    // already chosen. Throws if the 52-letter pool runs out — would only
+    // happen for a pathologically high-order equation in a document that
+    // has also independently defined nearly every single-letter name,
+    // never for any of this feature's own realistic orders.
+    function chooseOdePlaceholders(n, vars, funcs, reserved) {
+      var pool = "YXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkjihgfedcba".split("");
+      var chosen = [];
+      for (var i = 0; i < pool.length && chosen.length < n; i++) {
+        var c = pool[i];
+        if (reserved.indexOf(c) !== -1) continue;
+        if (vars.hasOwnProperty(c) || funcs.hasOwnProperty(c)) continue;
+        chosen.push(c);
+      }
+      if (chosen.length < n) throw new Error("odesolve: ran out of free variable names for internal substitution");
+      return chosen;
+    }
+    // Textually substitutes every reference to yName/yName'/.../
+    // yName+(n-1 primes) in `text` (an ODE's RHS, raw LaTeX) for the
+    // matching entry of `placeholders` (placeholders[k] stands for
+    // yName with exactly k primes) — "reuse evaluateLatex() for the RHS
+    // with zero new expression grammar" per TODO.md's own spec: once
+    // this substitution runs, the result is an utterly ordinary
+    // expression in plain bound variables, which the EXISTING
+    // evaluateLatex() already fully understands.
+    //
+    // A plain substring search for yName would over-match in two real
+    // ways, both guarded against here:
+    //   - yName (a single Latin letter, almost always) can appear as the
+    //     TAIL of an unrelated backslash command's name (e.g. yName="n"
+    //     matching the "n" inside "\sin") — skipped by checking whether
+    //     the maximal run of Latin letters ending at this position is
+    //     itself immediately preceded by a "\\".
+    //   - yName immediately followed by "_" is some OTHER compound name
+    //     ("y_1", "y_A", ...) per this file's own compound-name feature,
+    //     not a bare reference to yName itself — skipped by checking the
+    //     character right after.
+    // A prime-run longer than any defined placeholder (i.e. the RHS
+    // references yName at an order >= n, the equation's own highest
+    // derivative or beyond — not one of the lower-order state
+    // components this ODE actually reduces to) is a real, named error
+    // rather than a silent misread.
+    function substituteDerivativeRefs(text, yName, placeholders) {
+      var out = "", i = 0, yLen = yName.length;
+      while (i < text.length) {
+        if (text.startsWith(yName, i)) {
+          var isCommandTail = false;
+          if (/^[a-zA-Z]$/.test(yName)) {
+            var j = i;
+            while (j > 0 && /[a-zA-Z]/.test(text[j - 1])) j--;
+            if (j > 0 && text[j - 1] === "\\") isCommandTail = true;
+          }
+          var isCompoundName = i > 0 && text[i - 1] === "_";
+          if (!isCommandTail && !isCompoundName && text[i + yLen] !== "_") {
+            var primeCount = 0, p = i + yLen;
+            while (text[p] === "'") { primeCount++; p++; }
+            if (primeCount < placeholders.length) {
+              out += placeholders[primeCount];
+              i = p;
+              continue;
+            }
+            throw new Error("odesolve: right side references " + yName + "'".repeat(primeCount) +
+              ", which is not one of this equation's own lower-order derivatives");
+          }
+        }
+        out += text[i];
+        i++;
+      }
+      return out;
+    }
+
     // A tiny LaTeX evaluator: just enough of the grammar MathQuill produces
     // (numbers, variables — a single Latin letter or a Greek command token,
     // see matchIdentifierAt() above — +-, implicit/explicit *, /, \frac,
@@ -2766,6 +3207,146 @@
         }
         if (!isSingleVar) throw new Error("solve: second argument must be a single variable (or a matrix, for a system)");
         return newtonSolve(arg1, varName, vars, funcs);
+      }
+
+      // odesolve(rhsEquation, y, x, ics, xn) — TODO.md's "higher-order
+      // differential equations" item, Phase 1. Captures all 5 arguments
+      // RAW via captureRawArg() (the first one, rhsEquation, contains
+      // the unknown function y itself, not bound to anything yet — same
+      // reason solve()'s own first argument above has to be raw), same
+      // calling convention solve() already established. y/x each have
+      // to be a single bare identifier token, same check parseSolveCall()
+      // already applies to its own second argument.
+      function parseOdesolveCall() {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft) eat("(");
+        var rhsRaw = captureRawArg();
+        if (!eat(",")) throw new Error("odesolve expects 5 arguments: odesolve(rhsEquation, y, x, ics, xn)");
+        var yRaw = captureRawArg();
+        if (!eat(",")) throw new Error("odesolve expects 5 arguments: odesolve(rhsEquation, y, x, ics, xn)");
+        var xRaw = captureRawArg();
+        if (!eat(",")) throw new Error("odesolve expects 5 arguments: odesolve(rhsEquation, y, x, ics, xn)");
+        var icsRaw = captureRawArg();
+        if (!eat(",")) throw new Error("odesolve expects 5 arguments: odesolve(rhsEquation, y, x, ics, xn)");
+        var xnRaw = captureRawArg();
+        if (usesLeft) eat("\\right)"); else eat(")");
+
+        var yTrim = yRaw.trim();
+        var yName = matchIdentifierAt(yTrim, 0);
+        if (yName === null || yName.length !== yTrim.length) {
+          throw new Error("odesolve: second argument (y) must be a single identifier naming the unknown function");
+        }
+        var xTrim = xRaw.trim();
+        var xName = matchIdentifierAt(xTrim, 0);
+        if (xName === null || xName.length !== xTrim.length) {
+          throw new Error("odesolve: third argument (x) must be a single identifier naming the independent variable");
+        }
+
+        // rhsEquation: exactly one top-level "=", LHS trimmed down to
+        // yName plus a run of literal prime marks (MathQuill emits a
+        // typed "'" as a bare, literal apostrophe character — confirmed
+        // empirically, not assumed — so this is a plain string
+        // comparison, no new token to recognize).
+        var eqPositions = findAllTopLevelEquals(rhsRaw);
+        if (eqPositions.length !== 1) {
+          throw new Error("odesolve: first argument must be an equation with exactly one top-level =, like " +
+            yName + "''=f(" + xName + "," + yName + "," + yName + "')");
+        }
+        var lhsRaw = rhsRaw.slice(0, eqPositions[0]);
+        var rhsExprRaw = rhsRaw.slice(eqPositions[0] + 1);
+        var lhsTrim = trimOuterBraces(lhsRaw);
+        if (lhsTrim.slice(0, yName.length) !== yName) {
+          throw new Error("odesolve: left side must be " + yName + " followed only by prime marks, e.g. " + yName + "' or " + yName + "''");
+        }
+        var primesPart = lhsTrim.slice(yName.length).replace(/\s/g, "");
+        if (!/^'+$/.test(primesPart)) {
+          throw new Error("odesolve: left side must be " + yName + " followed only by prime marks, e.g. " + yName + "' or " + yName + "''");
+        }
+        var order = primesPart.length;
+
+        // ics: [x0, y0, y0', ..., y0^(n-1)] — length must be exactly
+        // order+1. Evaluated with the SAME vars/funcs this whole
+        // evaluateLatex() call already has in scope (an ordinary
+        // expression, no placeholder substitution needed — it's not
+        // part of the ODE's own RHS).
+        var icsVal = flattenCollection(evalSub(icsRaw));
+        if (icsVal.length !== order + 1) {
+          throw new Error("odesolve: ics must have " + (order + 1) + " values (x0 plus one per derivative up to " +
+            yName + (order > 1 ? "^(" + (order - 1) + ")" : "") + ") for this order-" + order + " equation, got " + icsVal.length);
+        }
+        for (var ic = 0; ic < icsVal.length; ic++) {
+          if (typeof icsVal[ic] !== "number") throw new Error("odesolve: every ics value must be a plain number");
+        }
+        var x0 = icsVal[0];
+        var xn = evalSub(xnRaw);
+        if (typeof xn !== "number") throw new Error("odesolve: xn must evaluate to a plain number");
+        if (!(xn > x0)) throw new Error("odesolve: xn (" + xn + ") must be greater than ics' x0 (" + x0 + ")");
+
+        var placeholders = chooseOdePlaceholders(order, vars, funcs, [xName, yName]);
+        var rhsSub = substituteDerivativeRefs(rhsExprRaw, yName, placeholders);
+
+        // Classic order-agnostic state-space reduction: state[k] is
+        // y^(k) (k=0..order-1); dState[k]/dx = state[k+1] for k<order-1,
+        // and dState[order-1]/dx = the one equation the user actually
+        // typed, RHS(x, state[0..order-1]).
+        function deriv(xv, state) {
+          var dState = new Array(order);
+          for (var k = 0; k < order - 1; k++) dState[k] = state[k + 1];
+          var evalVars = {};
+          for (var key in vars) evalVars[key] = vars[key];
+          evalVars[xName] = xv;
+          for (var k2 = 0; k2 < order; k2++) evalVars[placeholders[k2]] = state[k2];
+          var rhsVal = evaluateLatex(rhsSub, evalVars, funcs);
+          if (typeof rhsVal !== "number" || !isFinite(rhsVal)) throw new Error("non-finite");
+          dState[order - 1] = rhsVal;
+          return dState;
+        }
+        function addScaled(state, d, scale) {
+          var r = new Array(order);
+          for (var k = 0; k < order; k++) r[k] = state[k] + d[k] * scale;
+          return r;
+        }
+        function stateFinite(state) {
+          for (var k = 0; k < order; k++) if (typeof state[k] !== "number" || !isFinite(state[k])) return false;
+          return true;
+        }
+
+        var steps = ODE_SAMPLES;
+        var h = (xn - x0) / steps;
+        var state = icsVal.slice(1);
+        var points = [stateFinite(state) ? [x0, state[0]] : null];
+        var xCur = x0, broken = !stateFinite(state);
+        for (var i = 0; i < steps; i++) {
+          var xNext = xCur + h;
+          if (broken) { points.push(null); xCur = xNext; continue; }
+          // A step that can't be evaluated (an undefined reference, a
+          // division by zero, ...) leaves a gap rather than aborting the
+          // whole result — same convention renderGraph() already uses
+          // for an unplottable sample point (see its own comment). Once
+          // this happens the state itself is poisoned (RK4 always
+          // builds the next state from the previous one), so every
+          // later sample is left as a gap too, rather than resuming on
+          // the far side — a real, inherent property of marching
+          // numerical integration through a genuine singularity, not a
+          // limitation of this gap-detection itself.
+          try {
+            var k1 = deriv(xCur, state);
+            var k2 = deriv(xCur + h / 2, addScaled(state, k1, h / 2));
+            var k3 = deriv(xCur + h / 2, addScaled(state, k2, h / 2));
+            var k4 = deriv(xNext, addScaled(state, k3, h));
+            var newState = new Array(order);
+            for (var c = 0; c < order; c++) {
+              newState[c] = state[c] + (h / 6) * (k1[c] + 2 * k2[c] + 2 * k3[c] + k4[c]);
+            }
+            if (!stateFinite(newState)) { broken = true; points.push(null); }
+            else { state = newState; points.push([xNext, state[0]]); }
+          } catch (e) {
+            broken = true;
+            points.push(null);
+          }
+          xCur = xNext;
+        }
+        return makeOdeCurve(points);
       }
 
       // Loosest-binding level: a left-to-right chain of + and -.
@@ -3084,6 +3665,26 @@
         if (src.startsWith("solve", pos) && (src.startsWith("(", pos + 5) || src.startsWith("\\left(", pos + 5))) {
           pos += 5;
           return parseSolveCall();
+        }
+        // odesolve(rhsEquation, y, x, ics, xn) — TODO.md's "higher-order
+        // differential equations" item, Phase 1. Same situation as
+        // trace/solve just above: confirmed empirically (a throwaway
+        // MathField, typing "odesolve(" and reading back .latex()) that
+        // MathQuill has no native recognition for this made-up name
+        // either — it reads back as plain typed letters — so it uses
+        // the identical literal-substring-gated-on-"(" pattern, with the
+        // same collision-risk reasoning (it would take spelling out
+        // "o*d*e*s*o*l*v*e" as eight separate single-letter variable
+        // multiplications AND immediately opening a call-shaped paren
+        // right after, far less likely than any short collision already
+        // accepted elsewhere in this file for the same reason). An
+        // ordinary function call like solve(), not a whole-line prefix
+        // like the derivative/integral triggers — see
+        // parseOdesolveCall()'s own comment above for why it's dispatched
+        // here rather than through matchDerivativeTrigger()'s mechanism.
+        if (src.startsWith("odesolve", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
+          pos += 8;
+          return parseOdesolveCall();
         }
         // mean/median/variance/stdev (TODO.md's "statistical functions"
         // item): checked the same empirical way as every other
@@ -5061,6 +5662,10 @@
         var result = evaluateLatex(exprLatex, defs.vars, defs.funcs);
         if (isMatrixValue(result)) appendMatrixResult(line, result.rows);
         else if (isQuantityValue(result)) appendQuantityResult(line, result);
+        // odesolve() (TODO.md's "higher-order differential equations"
+        // item) — a solved curve, same tagged-value dispatch pattern as
+        // the matrix/quantity branches just above.
+        else if (isOdeCurveValue(result)) appendCurveResult(line, result.points);
         else line.mathField.typedText(formatNumber(result));
       } catch (e) { appendErrorResult(line, errorMessageOf(e)); }
     }
@@ -5108,6 +5713,7 @@
         var result = evaluateLatex(exprLatex, defs.vars, defs.funcs);
         if (isMatrixValue(result)) appendMatrixResultInline(seg, result.rows);
         else if (isQuantityValue(result)) appendQuantityResultInline(seg, result);
+        else if (isOdeCurveValue(result)) appendCurveResultInline(seg, result.points);
         else seg.field.typedText(formatNumber(result));
       } catch (e) { appendErrorResultInline(seg, errorMessageOf(e)); }
     }
@@ -6410,6 +7016,11 @@
         // valid output. Mirrors evaluateAndAppend()'s own
         // isQuantityValue() branch for the ordinary math-line path.
         else if (isQuantityValue(result)) appendQuantityResult(progLine, result);
+        // odesolve() (TODO.md's "higher-order differential equations"
+        // item) — same unreachable-in-practice-but-listed-for-parity
+        // reasoning as the matrix branch above (a bare program whose
+        // last statement happens to be an odesolve() call).
+        else if (isOdeCurveValue(result)) appendCurveResult(progLine, result.points);
         else triggerField.typedText(formatNumber(result));
       } catch (e) { appendErrorResult(progLine, errorMessageOf(e)); }
     }
@@ -7300,6 +7911,277 @@
     // dismiss target, so a click there must do nothing but what it
     // ordinarily does (focus a line).
 
+    // --- F2 insertion menu ----------------------------------------------
+    // TODO.md's "F2" item: a floating, clickable twin of every construct
+    // livesheet implements. Toggled by the global keydown listener's own
+    // F2/Escape check further down (see its comment for why Escape closes
+    // F2 before F1 when both happen to be open). Unlike F1's docked panel,
+    // opening/closing this one never touches body's classList — the
+    // .f2-overlay CSS above is "position: fixed" with its own border/
+    // shadow and simply floats ON TOP of #notebook, which never resizes.
+    var f2MenuOpen = false;
+
+    function openF2Menu() {
+      if (f2MenuOpen) return;
+      resetCompletion();
+      f2MenuOpen = true;
+      document.getElementById("f2-overlay").hidden = false;
+    }
+    function closeF2Menu() {
+      if (!f2MenuOpen) return;
+      f2MenuOpen = false;
+      document.getElementById("f2-overlay").hidden = true;
+    }
+    function toggleF2Menu() {
+      if (f2MenuOpen) closeF2Menu(); else openF2Menu();
+    }
+    document.getElementById("f2-close").addEventListener("click", closeF2Menu);
+
+    // Resolves the still-"pending" (not yet converted to any real line
+    // type) line an element belongs to, or null. Pulled out as its own
+    // helper because EVERY cursor-level F2 action below needs this same
+    // fallback, not just one of them: unlike a real keystroke (which the
+    // browser buffers into a pending line's contenteditable text before
+    // wirePendingInput() ever sees it — see convertToMath()'s own "input"
+    // event comment), a menu CLICK never produces any such buffered text
+    // at all, so every single F2 action that inserts into "the current
+    // field" needs to convert a still-pending line proactively, the exact
+    // same gap this file's dated lessons document for the Ctrl+<letter>
+    // Greek shortcut specifically — except here it's universal (nothing
+    // about a mouse click is a keystroke a pending line's own listener
+    // could ever see), not special to one modifier-key feature.
+    function f2PendingLineAt(el) {
+      var pendingEl = el && el.closest ? el.closest(".pending") : null;
+      var line = pendingEl && pendingEl._line;
+      return (line && line.type === "pending") ? line : null;
+    }
+
+    // The general cursor-level target resolver for every plain
+    // typedText()/cmd() insertion below (function-name templates, Greek
+    // letters, fraction/factorial, matrix-op functions, ...): the same
+    // four field shapes resolveMathField() itself already resolves
+    // (math/graph line, matrix cell, program field, text region), plus
+    // the pending-line fallback above for when nothing exists yet.
+    function f2ResolveField() {
+      var field = resolveMathField(document.activeElement);
+      if (field) return field;
+      var pendingLine = f2PendingLineAt(document.activeElement);
+      if (pendingLine) {
+        convertToMath(pendingLine, "");
+        return pendingLine.mathField;
+      }
+      return null;
+    }
+    function f2TypedText(text) {
+      var field = f2ResolveField();
+      if (field) field.typedText(text);
+    }
+    function f2Cmd(cmd) {
+      var field = f2ResolveField();
+      if (field) field.cmd(cmd);
+    }
+    function f2InsertFn(name) {
+      f2TypedText(name + "(");
+    }
+
+    // Resolves which of the four "smaller field nested in a bigger line"
+    // shapes (or a plain top-level math/graph line) is currently focused,
+    // for the six characters insertChar() itself special-cases below —
+    // the exact same per-context branches the global keydown listener's
+    // own "Matrix-cell keys"/"program-field keys"/"Text-field embedded
+    // math-region keys" blocks already contain further down, just read
+    // from document.activeElement instead of a raw event's target.
+    function f2ActiveContext() {
+      var el = document.activeElement;
+      if (!el || !el.closest) return null;
+      var progEl = el.closest(".program-field");
+      if (progEl && progEl._progField) return { kind: "program", pf: progEl._progField };
+      var cellEl = el.closest(".matrix-cell");
+      if (cellEl && cellEl._line) return { kind: "matrix" };
+      var textEl = el.closest(".text-math-field");
+      if (textEl && textEl._textSeg) return { kind: "text", seg: textEl._textSeg, line: textEl._line };
+      var hostEl = el.closest(".math-line, .graph-line");
+      if (hostEl && hostEl._line) return { kind: "line", line: hostEl._line };
+      return null;
+    }
+
+    // Mirrors insertChar()'s own six special characters (":" ";" "\\"
+    // "|" "$" "#" "=") across every context that key already has its own
+    // meaning in, by calling the EXACT same underlying functions the
+    // keydown listener's own per-context blocks call for that same key
+    // (insertChar() itself, evaluateProgramAndAppend(),
+    // evaluateAndAppendInline(), or a plain "\leftarrow" cmd for a
+    // program's local assignment) — not a second, divergent insertion
+    // path. A matrix cell has no meaning for any of these six characters
+    // (the keydown listener's own matrix-cell block never checks for
+    // them either — "," and ";" there mean "add a cell"/"add a row"
+    // instead), so that context is a deliberate no-op, matching the
+    // keyboard exactly, not a gap this menu leaves behind.
+    function f2SpecialChar(ch) {
+      var ctx = f2ActiveContext();
+      if (ctx && ctx.kind === "line") {
+        if (ch === "=" && ctx.line.type === "graph") return;
+        insertChar(ctx.line, ch);
+        return;
+      }
+      if (ctx && ctx.kind === "program") {
+        var pf = ctx.pf;
+        if (ch === ":") {
+          if (pf.stmt.kind === "assign" && pf.role === "expr") pf.field.cmd("\\leftarrow");
+          return;
+        }
+        if (ch === ";" || ch === "\\" || ch === "|" || ch === "$" || ch === "#") {
+          insertChar({ mathField: pf.field }, ch);
+          return;
+        }
+        if (ch === "=") {
+          var topStmts = pf.progLine.statements;
+          var isLastTopLevel = pf.role === "expr" && topStmts.length > 0 &&
+            topStmts[topStmts.length - 1] === pf.stmt;
+          if (isLastTopLevel && !pf.progLine.fnName) {
+            var capturedLatex = pf.field.latex();
+            pf.field.moveToRightEnd();
+            pf.field.typedText("=");
+            evaluateProgramAndAppend(pf.progLine, pf.field, pf.stmt, capturedLatex);
+          }
+          return;
+        }
+        return;
+      }
+      if (ctx && ctx.kind === "text") {
+        var seg = ctx.seg, tLine = ctx.line;
+        if (ch === ":" || ch === ";" || ch === "\\" || ch === "|" || ch === "$" || ch === "#") {
+          insertChar({ mathField: seg.field }, ch);
+          return;
+        }
+        if (ch === "=") {
+          var tExprLatex = seg.field.latex();
+          var tLhsSoFar = parseDefinitionLHS(tExprLatex);
+          var tToEval = (tLhsSoFar && tLhsSoFar.rest.indexOf(":=") === 0) ? tLhsSoFar.rest.slice(2) : tExprLatex;
+          seg.field.moveToRightEnd();
+          seg.field.typedText("=");
+          evaluateAndAppendInline(tLine, seg, tToEval);
+          return;
+        }
+        return;
+      }
+      if (ctx && ctx.kind === "matrix") return;
+      // Nothing math-shaped focused at all: the same "fresh pending line,
+      // no field yet" gap as f2ResolveField() above, replayed through
+      // insertChar() once the line is converted.
+      var pendingLine = f2PendingLineAt(document.activeElement);
+      if (pendingLine) {
+        convertToMath(pendingLine, "");
+        insertChar(pendingLine, ch);
+      }
+    }
+
+    // Creates a brand-new line right after whichever line is currently
+    // focused (or at the document's end if none is) and hands it to
+    // `buildFn` — every line-TYPE menu item (headings, matrix, graph,
+    // text, program block) needs exactly this, never converting the
+    // line that merely happened to be focused when the item was clicked.
+    // Mirrors insertLineAfter()'s own "a new line always goes right
+    // after the current one" convention, the same thing Enter does.
+    function f2NewLine(buildFn) {
+      var curEl = document.activeElement && document.activeElement.closest ? document.activeElement.closest(".line") : null;
+      var curLine = curEl && curEl._line;
+      var target = curLine ? insertLineAfter(curLine) : createPendingLine();
+      buildFn(target);
+    }
+
+    // Mirrors literally typing "d/dx(" by hand — there's no dedicated
+    // keyboard shortcut for the derivative trigger at all (differentiate()
+    // recognizes the Leibniz \frac{d}{dx}(...) SHAPE itself, produced by
+    // ordinary typing, not a special key): "d" then "/" (MathQuill's own
+    // auto-fraction grab-back wraps the "d" just typed as the numerator —
+    // the exact mechanism the symbolic-integral trigger's own comment
+    // documents for "1/x"), "dx" into the denominator, then a plain
+    // "Right" keystroke (this file's own established MathQuill.keystroke()
+    // mechanism, confirmed to work for Left/Right navigation elsewhere in
+    // this file) to step back out of the denominator before the opening
+    // paren — exactly where a user's own typing would leave the cursor
+    // after pressing the real Right-arrow key themselves.
+    function f2Derivative() {
+      var field = f2ResolveField();
+      if (!field) return;
+      field.typedText("d/dx");
+      field.keystroke("Right");
+      field.typedText("(");
+    }
+    function f2Integral() {
+      var field = f2ResolveField();
+      if (!field) return;
+      field.cmd("\\int");
+      field.typedText("(");
+    }
+    // Comparisons are only meaningful inside a for/while/if's own
+    // condition field (see parseComparisonExpr()'s own header comment
+    // and this app's README) — gated on resolveProgramField()'s own
+    // "cond" role exactly the same way, rather than the generic
+    // f2ResolveField() above, specifically so clicking "=" here can
+    // never collide with the UNRELATED "= evaluate" trigger (which goes
+    // through insertChar()/f2SpecialChar() instead, and does something
+    // completely different: appends a computed result rather than
+    // typing a literal comparison character).
+    function f2Comparison(tok, isCmd) {
+      var pf = resolveProgramField(document.activeElement);
+      if (!pf || pf.role !== "cond") return;
+      if (isCmd) pf.field.cmd(tok); else pf.field.typedText(tok);
+    }
+    function f2ProgStructural(kind) {
+      var pf = resolveProgramField(document.activeElement);
+      if (!pf) return;
+      insertStructural(pf.progLine, pf.stmt, kind);
+    }
+    function f2ProgKeyword(kind) {
+      var pf = resolveProgramField(document.activeElement);
+      if (!pf) return;
+      insertKeywordStatement(pf.progLine, pf.stmt, kind);
+    }
+
+    // The one dispatch table every .f2-item button's data-action/data-*
+    // attributes are read against (see the #f2-panel click listener
+    // below) — every branch calls one of the plain functions above,
+    // which in turn call the SAME underlying functions (convertToHeading/
+    // convertToMatrix/convertToGraph/convertToText/convertToProgram,
+    // insertChar, insertStructural/insertKeywordStatement, mathField.cmd/
+    // typedText) the equivalent keystroke already calls — nothing here
+    // is a new insertion mechanism.
+    function f2HandleItem(btn) {
+      switch (btn.dataset.action) {
+        case "line-heading": f2NewLine(function (l) { convertToHeading(l, parseInt(btn.dataset.level, 10)); }); break;
+        case "line-text": f2NewLine(convertToText); break;
+        case "line-matrix": f2NewLine(convertToMatrix); break;
+        case "line-graph": f2NewLine(convertToGraph); break;
+        case "line-program": f2NewLine(convertToProgram); break;
+        case "special": f2SpecialChar(btn.dataset.ch); break;
+        case "fn": f2InsertFn(btn.dataset.name); break;
+        case "typedtext": f2TypedText(btn.dataset.text); break;
+        case "cmd": f2Cmd(btn.dataset.cmd); break;
+        case "derivative": f2Derivative(); break;
+        case "integral": f2Integral(); break;
+        case "comparison": f2Comparison(btn.dataset.tok, btn.dataset.iscmd === "1"); break;
+        case "prog-structural": f2ProgStructural(btn.dataset.kind); break;
+        case "prog-keyword": f2ProgKeyword(btn.dataset.kind); break;
+      }
+    }
+    // mousedown (not click) is where focus-preservation actually has to
+    // happen: by the time "click" fires the browser has already decided
+    // whether the mousedown moved focus, so preventDefault() has to run
+    // on mousedown itself. The actual insertion happens on "click"
+    // instead (same toolbar-button pattern the design calls for), so a
+    // mousedown that lands outside any .f2-item (e.g. the panel's own
+    // background/scrollbar) is deliberately left alone.
+    document.getElementById("f2-panel").addEventListener("mousedown", function (e) {
+      var btn = e.target.closest(".f2-item");
+      if (btn) e.preventDefault();
+    });
+    document.getElementById("f2-panel").addEventListener("click", function (e) {
+      var btn = e.target.closest(".f2-item");
+      if (btn) f2HandleItem(btn);
+    });
+
     // Resolves "the MathQuill field the Greek-letter shortcut below should
     // insert into" from a raw keydown event's target — the same matrix-
     // cell-vs-line resolution the rest of this listener already does
@@ -7629,9 +8511,24 @@
         toggleHelpOverlay();
         return;
       }
-      if (helpOverlayOpen && e.key === "Escape") {
+      // F2's own insertion menu — an independent toggle from F1 above
+      // (TODO.md's "F2" item explicitly rules out forced mutual
+      // exclusion, since F2 floats rather than docking and so never
+      // fights F1 for layout space). Claimed unconditionally the same
+      // way F1 is, for the same reason given in the comment above.
+      if (e.key === "F2") {
         e.preventDefault(); e.stopImmediatePropagation();
-        closeHelpOverlay();
+        toggleF2Menu();
+        return;
+      }
+      // A single Escape closes whichever of the two panels is open,
+      // F2 first if both happen to be (it floats on top visually — see
+      // its own z-index comment — so closing it first before F1 reads
+      // as "closing the thing you most recently opened/are looking at").
+      // A second Escape (now with only F1 left open) closes that one too.
+      if ((f2MenuOpen || helpOverlayOpen) && e.key === "Escape") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (f2MenuOpen) closeF2Menu(); else closeHelpOverlay();
         return;
       }
 

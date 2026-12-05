@@ -2,7 +2,9 @@
 
 A one-window, keyboard-only math notebook for Omarchy. There's no raw
 markup to see — you type directly into a live, textbook-rendered canvas
-(powered by MathQuill).
+(powered by MathQuill). Every construct here is also reachable with the
+mouse via `F2`'s clickable insertion menu, entirely optional — see
+below.
 
 ## How it works
 
@@ -415,6 +417,20 @@ visible and live/editable in the remaining space the whole time it's
 open, so you can look at both side by side instead of one blocking the
 other. `F1` again, `Esc`, or the `×` button close it.
 
+`F2` opens a second, independent panel: a floating, clickable
+**insertion menu** covering the same ground as the keyboard reference
+above, but every item is a button — clicking one inserts that
+construct at the cursor exactly the way its keyboard shortcut would
+(a heading, a matrix, a Greek letter, a statistics function, a program
+statement, ...). Unlike `F1`'s docked panel, this one truly floats
+(its own border and shadow, positioned over the notebook) and never
+shrinks the notebook's own width. It opens/closes independently of
+`F1` — `F2` again, `Esc`, or its own `×` button close it. Clicking a
+line-type item (a heading, a matrix, ...) always creates a fresh line
+rather than touching whatever's currently focused; clicking anything
+else inserts into the math field you were just editing, without
+stealing focus from it.
+
 As you type a built-in function's name (2+ letters), a small
 autocomplete dropdown appears at the cursor listing matches (e.g.
 typing "de" suggests `det`); **Up**/**Down** moves the highlight,
@@ -430,7 +446,8 @@ untouched.
 | `Ctrl+Q` | Quit     |
 | `Ctrl+L` | Toggle a dark sheet look (vs. the default white-paper/black-ink) — session-only, not remembered between launches |
 | `F1`     | Open/close the keyboard reference |
-| `Esc`    | Close the keyboard reference (if open) |
+| `F2`     | Open/close the clickable insertion menu (independent of `F1`) |
+| `Esc`    | Close whichever of the keyboard reference/insertion menu is open (the insertion menu first, if both are) |
 | `Ctrl+Shift+1` | On an empty line: convert to a Title heading (layout-independent alternative to `# `) |
 | `Ctrl+Shift+2` | On an empty line: convert to a Paragraph heading (layout-independent alternative to `## `) |
 | `Ctrl+Shift+3` | On an empty line: convert to a Subparagraph heading (layout-independent alternative to `### `) |

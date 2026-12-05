@@ -1154,3 +1154,66 @@ the ones below already were.
   inside" from "cursor after." Both now in `livesheet-extend-evaluator`
   (its own two new sections) — read those before extending the
   evaluator's grammar again, not just this bullet.
+- **2026-12-05** — Built the `F2` clickable insertion menu (floating
+  palette covering every construct, per TODO.md's fully-resolved
+  design). Reused `convertToHeading`/`convertToMatrix`/`convertToGraph`/
+  `convertToText`/`convertToProgram`, `resolveMathField`+`insertChar`,
+  `resolveProgramField`+`insertStructural`/`insertKeywordStatement`, and
+  plain `mathField.cmd()`/`typedText()` throughout — zero new insertion
+  mechanisms. Four findings:
+  1. **The manager's own design note that ";"/"\\"/"|"/"$"/"#" "aren't
+     supported outside a plain top-level math line" turned out to be
+     only half right** — true for a matrix cell (the keydown listener's
+     own matrix-cell block never checks for them; `,`/`;` there mean
+     "add a cell"/"add a row" instead), but FALSE for a program field
+     and a text-field's embedded math region: both already route these
+     five characters through `insertChar({mathField: field}, ch)` via a
+     synthetic wrapper object (see the keydown listener's own "program-
+     field keys"/"Text-field embedded math-region keys" blocks). Caught
+     by actually grepping every `insertChar(` call site before trusting
+     the design note, not by assuming it was exhaustive — it had
+     clearly been written from memory of the *common* case, not a fresh
+     grep. Built `f2SpecialChar()` to replicate the REAL per-context
+     dispatch (math/graph line, program field, text region, matrix-cell
+     no-op) instead of the narrower one the note described.
+  2. **Every cursor-level F2 action needs the same "fresh pending line
+     has no MathQuill field yet" fallback the Ctrl+<letter> Greek
+     shortcut needed (2026-11-24 entries above) — not just Greek
+     letters, and not optionally.** A real keystroke on a pending line
+     works via the browser's own buffered-text-then-replay path
+     (`wirePendingInput`'s "input" event); a menu CLICK is never a
+     keystroke at all, so NOTHING about it ever reaches that replay
+     path, for ANY F2 action. Generalized into one shared
+     `f2ResolveField()`/`f2PendingLineAt()` pair used by every generic
+     typedText/cmd action, plus the same fallback duplicated inside
+     `f2SpecialChar()` for its own six-character dispatch. Confirmed
+     live (CDP-driven headless Chromium): clicking "β" on a genuinely
+     fresh, untouched pending line correctly converts it to math and
+     inserts `\beta`, matching the Ctrl+B keyboard case exactly.
+  3. **MathQuill's `d/dx` symbolic-derivative trigger has no dedicated
+     keybinding at all** (`differentiate()` recognizes the typed
+     `\frac{d}{dx}(...)` SHAPE itself, not a special key) — so the
+     menu's "Derivative d/dx" button has to replicate the literal
+     keystroke sequence a user would type by hand: `typedText("d/dx")`
+     (MathQuill's own auto-fraction grab-back wraps "d" as the
+     numerator, same mechanism the integral trigger's own 2026-11-25
+     comment documents for "1/x"), then a real `field.keystroke
+     ("Right")` to step back OUT of the denominator before the opening
+     paren — confirmed this exits cleanly and lands the cursor inside
+     the auto-paired parens, ready for the integrand, exactly where a
+     user's own Right-arrow press would.
+  4. **A genuine, deliberate divergence from "exactly mirrors the
+     keyboard" found live, not anticipated in the design**: the
+     "Inline literal [...]" button, when clicked on a genuinely EMPTY
+     pending line (not mid-expression), inserts a literal
+     `\left[\right]` into a new MATH line — but typing a real `"["`
+     keystroke as a line's first character always triggers
+     `wirePendingInput`'s OWN `"["` check first, which calls
+     `convertToMatrix()` (the grid widget) instead, since there's no
+     way to distinguish the two via a single keystroke at that exact
+     position. Not fixed — flagged to the manager as a known, narrow
+     edge-case nuance: the button's behavior here is arguably MORE
+     correct for its own stated purpose (a value literal, distinct from
+     the separate "Insert matrix" button) than mirroring the keyboard's
+     own inherent ambiguity would be, but it's real new behavior with
+     no keyboard equivalent at that one specific starting state.

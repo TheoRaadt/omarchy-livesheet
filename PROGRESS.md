@@ -3167,3 +3167,76 @@ below was verified by building (`bin/build`), running the backend tests
     mistakes, not real regressions, resolved by dispatching a genuine
     `keydown` event and renaming the test matrix). `bin/build`/
     `bin/test` clean (7/7) throughout.
+
+- **2026-12-05 — Shipped the `F2` floating, clickable Mathcad-style
+  insertion menu.** User-requested ("make a full Mathcad menu for all
+  items incorporated in livesheet"), scoped via two rounds of
+  clarifying questions into: a clickable (not read-only) menu,
+  independent of `F1`'s existing flat shortcut table, floating above
+  the notebook (`position: fixed`) rather than docking and shrinking
+  `#notebook`'s width the way `F1`'s own panel does. 10 categories
+  (Headings & Text, Variables & Evaluation, Operators & Templates,
+  Common Functions, Statistics, Matrices, Calculus, Programming, Greek
+  Letters & Constants, Graph) cover every already-shipped construct —
+  nothing new at the evaluator/logic level, purely a second, mouse-
+  driven input surface.
+  - **Architecture, resolved by the manager before delegating**: every
+    menu item reuses the EXACT function its keyboard equivalent
+    already calls — `convertToHeading`/`convertToMatrix`/
+    `convertToGraph`/`convertToText`/`convertToProgram` directly on a
+    freshly created line for line-type items (never touching whatever
+    line was focused when clicked), `resolveMathField()`+`insertChar()`/
+    `mathField.cmd()`/`mathField.typedText()` for cursor-level items.
+    Every item's `mousedown` calls `preventDefault()` so clicking it
+    never steals focus from the line being edited (the standard
+    toolbar-button pattern); the actual insertion happens on `click`.
+  - **A real gap found live by `frontend`, beyond the manager's own
+    design**: the manager's own design note claimed `;`/`\`/`|`/`$`/`#`
+    "aren't supported outside a plain top-level math line" — true for
+    a matrix cell, but FALSE for a program field and a text-field's
+    embedded math region, both of which already route these five
+    characters through `insertChar({mathField: field}, ch)` via an
+    existing synthetic-wrapper pattern (found by grepping every
+    `insertChar(` call site rather than trusting the design note as
+    exhaustive). `f2SpecialChar()` implements the real three-way
+    dispatch (plain line / program field / text region / matrix-cell
+    no-op), not the narrower one the design assumed — otherwise Σ/Π/
+    sqrt/nth-root/range/local-assignment would have silently failed to
+    work from `F2` inside a program statement or text region, despite
+    already working there from the keyboard.
+  - **Generalized beyond the design's own scope**: every cursor-level
+    `F2` action (not just one case) needs the "fresh pending line has
+    no MathQuill field yet" fallback this file's Greek-letter shortcut
+    already needed — a menu click, unlike a real keystroke, never goes
+    through the browser's buffered-text-then-replay path a pending
+    line's own `input` listener depends on. Implemented once as shared
+    `f2ResolveField()`/`f2PendingLineAt()` helpers.
+  - **Known, deliberate divergence, flagged not silently papered
+    over**: the "Inline literal `[...]`" button, clicked on a
+    genuinely empty pending line, inserts `\left[\right]` into a new
+    math line — diverging from a real `"["` keystroke there (which
+    triggers `convertToMatrix()`'s grid widget instead, since
+    `wirePendingInput()`'s own `"["` check wins at that exact starting
+    state). Mid-expression, the button behaves identically to typing
+    `"["` by hand. Left as-is: arguably more correct for the button's
+    own distinct stated purpose (a value literal, separate from the
+    "Insert matrix" button) than mirroring the keyboard's own inherent
+    ambiguity at that one specific state would be.
+  - Independently re-verified by the manager (DevTools-Protocol CDP
+    fallback against a freshly built/served page, `claude-in-chrome`
+    not connected this session): `F2` opens without changing
+    `#notebook`'s `getBoundingClientRect().width` (780px before/
+    during/after, confirmed, not docking); clicking a Greek-letter
+    button inserted into the SAME currently-focused line
+    (`"5+"`→`"5+\beta"`, `lines.length` unchanged); clicking "Insert
+    matrix" while that same line had content left it byte-for-byte
+    unchanged and created a fresh matrix line after it; a comparison
+    button correctly no-opped outside a program condition field and
+    correctly inserted (`x\le5`) when focused inside a real `if`
+    condition field; the derivative button's template, filled with
+    `x^2` and evaluated, correctly showed `2·x`; `F1`/`F2` open and
+    close fully independently, a single Escape closing `F2` first and
+    a second closing `F1`; with nothing focused, a cursor-level item
+    (`sin`) correctly no-opped while a line-type item (heading) still
+    created a line at the document's end. `bin/build`/`bin/test` clean
+    (7/7).
