@@ -55,9 +55,16 @@ public:
     // from collectDocumentForSave(), NOT the lossy {"type","content"} shape
     // parseDocument() reads — verbatim to `path`. No Block/LaTeX
     // transformation at all: the frontend has already built the whole
-    // structure, this is just a raw text write. Returns false if the file
-    // couldn't be opened for writing.
-    Q_INVOKABLE bool saveDocument(const QString &json, const QString &path) const;
+    // structure, this is just a raw text write. Returns an empty string on
+    // success, or a human-readable failure message (incorporating the real
+    // OS-level reason via QFile::errorString() — e.g. "Permission denied" /
+    // "No such file or directory" — not just a generic "it failed") if the
+    // file couldn't be opened for writing. A QString return (rather than
+    // bool) is deliberate: the caller needs the real reason, not just
+    // success/failure, and this is a synchronous call result Main.qml
+    // already consumes inline, so a signal (like exportFinished() below)
+    // would be a worse fit here than just returning it directly.
+    Q_INVOKABLE QString saveDocument(const QString &json, const QString &path) const;
 
     // Reads `path` back as raw text for notebook.html's own
     // loadDocumentFromJson() to parse and rebuild — no JSON parsing

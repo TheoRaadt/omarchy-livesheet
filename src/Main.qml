@@ -60,12 +60,18 @@ ApplicationWindow {
     // save logic there too.
     function saveToPath(path) {
         preview.runJavaScript("JSON.stringify(collectDocumentForSave())", function (json) {
-            var ok = backend.saveDocument(json, path)
+            // backend.saveDocument() returns "" on success, or a message
+            // that already includes the real OS-level reason (via
+            // QFile::errorString(), e.g. "Permission denied") on failure —
+            // see backend.h's own comment on why this is a QString return
+            // rather than a bare bool.
+            var error = backend.saveDocument(json, path)
+            var ok = error === ""
             if (ok) {
                 backend.lastDocumentPath = path
                 preview.runJavaScript("window.__lastSavedDocumentJson = " + JSON.stringify(json) + ";")
             }
-            showStatus(ok ? qsTr("Saved to %1").arg(path) : qsTr("Failed to save %1").arg(path), ok)
+            showStatus(ok ? qsTr("Saved to %1").arg(path) : error, ok)
             if (pendingQuitAfterSave) {
                 pendingQuitAfterSave = false
                 if (ok) Qt.quit()

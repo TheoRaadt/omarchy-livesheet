@@ -271,3 +271,139 @@ not generic advice. Nothing here yet; this agent is new as of
   DEBUGGING`-launched compiled app — confirming the gap is pure JS/
   engine-level, not anything Qt-specific. Full writeup in
   `.claude/agent-memory/debugger/omarchy-super-key-merged-chord-gap.md`.
+
+- 2026-12-07: "Enter at the start of the first line doesn't push it
+  down" looked at first like it should be a first-line-only index-0
+  bug, but reproducing it live showed `onEnter()` ignores cursor
+  position and always inserts a new blank line AFTER the current one,
+  for EVERY line in the document, not just the first — this is
+  README.md's own documented design ("Enter starts a new line"), not a
+  latent bug, for lines 2..N, because any of those already has an
+  equivalent way to get "a blank line appears above me": move to the
+  END of the line just before it and press Enter there. The key
+  diagnostic move that correctly scoped the fix: checking whether the
+  reported edge case's "neighbor" already provides an equivalent path
+  that the edge case itself structurally lacks. The first line has no
+  previous line, so that workaround doesn't exist for it — making
+  "cursor at the first line's own absolute left edge" the ONE
+  genuinely missing case, not a sign the general mechanism needed
+  rethinking everywhere. Before assuming a boundary-element complaint
+  ("the first X", "the last Y") is a bug in the general mechanism
+  itself, check whether every OTHER element already has an equivalent
+  workaround via its neighbor that the boundary element uniquely
+  lacks — that's what makes the correct fix a narrow, position-and-
+  index-gated special case instead of a redesign of Enter's whole
+  behavior. Fixed via a new `cursorAtLineLeftEdge()` (mirrors the
+  existing `cursorAtFieldRoot()`/`caretOffsetIn()` cursor-position
+  helpers) gating a new `insertLineBefore()`, applied only when
+  `indexOf(line) === 0`. Deliberately left unimplemented for matrix/
+  program/text-field lines as a stated, narrow limitation (their Enter
+  is already documented to ignore cursor position unconditionally).
+  Tooling gotcha hit along the way: Chromium's headless instance
+  served a CACHED copy of `notebook.html` from an earlier `/json/new`
+  call on the exact same URL even after the file was edited on disk
+  (python's `http.server` was serving the new bytes fine — confirmed
+  by curl — the browser's own HTTP cache was the stale layer, not the
+  server). Silent failure mode: the new function was simply
+  `ReferenceError: ... is not defined` the first time, which at least
+  surfaced it, but a subtler same-named-function edit could silently
+  test the OLD logic with no error at all. Fix: append a changing query
+  string (e.g. `?v=<timestamp>`) to the URL on every `/json/new` call
+  made after editing the file, not just the very first one.
+
+- 2026-12-07: A full Word-vs-livesheet cross-line editing behavior
+  audit turned up a confirmed, silent DATA-LOSS bug, not just a
+  missing feature — and the trap that would have hidden it from
+  casual testing. MathQuill's own `deleteOutOf` callback (the hook
+  every Backspace/Delete-at-a-field's-edge handler in this file is
+  built on) fires the INSTANT the cursor sits at that edge with
+  nothing immediately adjacent in that one direction — confirmed by
+  reading `deleteDir()` in `mathquill.min.js`: it checks
+  `cursor[dir]` (an immediate sibling within the cursor's OWN current
+  block), never "is the whole field empty." Every `deleteOutOf`
+  handler in this file (`onDeleteOutOf` for math/graph lines,
+  `matrixDeleteOutOf`, `onProgramDeleteOutOf`,
+  `onTextMathDeleteOutOf`) carried an explicit comment asserting the
+  opposite ("MathQuill only calls this once the field is already
+  empty") and had NO actual emptiness check — just an unconditional
+  remove. The trap: this is invisible if you test by repeatedly
+  pressing Backspace from the END of a field until it empties,
+  because at the exact moment deleteOutOf finally fires, the field
+  genuinely IS empty by then too — the bug only shows up when the
+  cursor is moved DIRECTLY to a field's absolute start (Home, or
+  `moveToLeftEnd()`) while real content still sits after it, then a
+  SINGLE Backspace is pressed — an extremely ordinary editing action
+  that silently deleted the whole line/cell/statement, content
+  included, in every one of math/graph/matrix(1x1 AND a later row)/
+  program-statement/text-field-math-region line shapes, confirmed
+  live in all five. Fixed by adding the actually-missing emptiness
+  check (`field.latex() !== ""` / the cell's own field / an adjacent
+  line's `isLineEmpty()`) before any destructive removal in each
+  handler — a correctness fix restoring each handler's own already-
+  documented intended behavior, not a new design. Lesson: a comment
+  asserting "callback X only fires when condition Y holds" is a claim
+  to verify against the actual triggering library's source (or live,
+  by deliberately engineering the position-without-emptiness case),
+  not to trust — especially when the "always true" framing would also
+  explain away a destructive bug if it were in fact false, and the
+  natural way of exercising that code path (repeated Backspace to
+  empty a field) happens to make the two conditions coincide every
+  time, masking the real trigger condition completely.
+
+- 2026-12-07: Confirmed, via a direct live check (not inference), that
+  this app has NO genuine Word-style cross-line TEXT-RANGE selection —
+  `Shift+ArrowDown` from the middle of a line's text does not extend
+  the browser's native `Selection`/`Range` object across the line
+  boundary at all (`window.getSelection().toString()` stayed empty,
+  anchor/focus nodes never left the original line's own text node);
+  it instead triggers the existing, textually-unrelated whole-LINE
+  multi-select-and-copy feature (2026-12-03), which already owns that
+  exact keybinding for a deliberately coarser granularity. Useful
+  general pattern for any "does feature X already sort of work"
+  question when a plausible-looking OTHER feature shares the same
+  keybinding: check the actual DOM/JS-level effect (here, the real
+  `Selection` object's `toString()`/anchor/focus nodes), not just
+  whether SOMETHING visibly happened on screen after the keystroke —
+  a highlight appearing is not evidence that the thing being tested
+  is what produced it.
+
+- 2026-12-09: A user's reported error text can fail every literal
+  grep in the repo and still point at a real, confirmed bug — don't
+  stop at "that string doesn't exist in this codebase" and conclude
+  false report. User said Save showed "Could not write to /home/user/
+  Documents/livesheet.json: Permission denied"; that exact string
+  genuinely appears nowhere in `src/`, and the build was confirmed
+  current (fresh `bin/build`, no staleness). But `Backend::
+  saveDocument()` only ever returned a bare `bool` — no `QFile::
+  errorString()` captured anywhere — so `Main.qml` could only ever
+  show a generic `"Failed to save %1"`. The tell that this was a real,
+  specific gap and not user confusion: a standalone `QFile` probe
+  (open a path inside a chmod-000 directory) showed `errorString()`
+  for a real `EACCES` is literally the OS's own `"Permission denied"`
+  string — i.e. the user's reported text is exactly the natural,
+  idiomatic message this app *should* produce once `errorString()` is
+  threaded through, down to the punctuation, even though no code path
+  currently assembles it. When a reported string doesn't match
+  anything in source by literal search, check whether it matches what
+  the *correct* fix's natural output format would be before assuming
+  a stale build or a misremembered report — that match is strong
+  evidence of the real gap, not proof the user fabricated detail.
+  Fixed by changing `saveDocument()`'s return type to `QString` (`""`
+  on success, else `"Could not write to %1: %2"` with `errorString()`
+  as `%2`) and applying the identical suffix to `exportLatex()`/
+  `exportPdf()`'s own pre-existing, differently-worded, equally
+  reason-less failure messages for consistency. Separate tooling note:
+  this session needed to drive a real compiled instance's native QML
+  `Dialog`/`TextField` (not `notebook.html`) while a DIFFERENT,
+  already-running `livesheet` process (a pre-existing one, started
+  before this session, presumably the actual user's own session) sat
+  on the same machine sharing the same real `~/.config/livesheet/
+  livesheet.conf` `QSettings` file — focus-targeting by Hyprland
+  window address (per `livesheet-live-verify`) kept keystrokes
+  correctly isolated to the throwaway test instance, but testing the
+  Save-As dialog's *first-ever-save* path (`lastDocumentPath` empty)
+  additionally needed `XDG_CONFIG_HOME=<scratch dir>` set before
+  launching the test instance, specifically to avoid writing into that
+  shared real settings file at all — never reset/edit the real
+  `QSettings` backing store to force a test scenario when another
+  instance of the app might be relying on its current contents.

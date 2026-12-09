@@ -1546,11 +1546,11 @@ below was verified by building (`bin/build`), running the backend tests
   - **Explicitly out of scope for v1, not silently handled**: `\Omega`
     prefixing (`k\Omega`, a real electronics unit) — Ω is a Greek-
     command token, not a plain ASCII letter, and would need different
-    matching than every other base here; deferred. Stacking two
-    prefixes (`kkg`, `Mkm`) isn't SI-valid and isn't guarded against —
-    it just computes a well-defined, if nonsensical, number, consistent
-    with this app's existing tolerance for other unusual-but-harmless
-    combinations.
+    matching than every other base here; deferred (shipped 2026-12-06,
+    see below). Stacking two prefixes (`kkg`, `Mkm`) isn't SI-valid and
+    isn't guarded against — it just computes a well-defined, if
+    nonsensical, number, consistent with this app's existing tolerance
+    for other unusual-but-harmless combinations.
   - **Deliberately did not touch `BUILTIN_FUNCTION_NAMES`** (inline
     completion) — checked first: none of the pre-existing multi-letter
     units (`kg`, `mol`, `Pa`, `Hz`, etc.) were ever in that list either,
@@ -1581,6 +1581,67 @@ below was verified by building (`bin/build`), running the backend tests
     hand), and the `UNIT_LABEL_DISPLAY`/`UNIT_SEED_VALUES` entries for
     `\muF`/`kN` directly; independently re-ran `bin/build`/`bin/test`
     (clean, 7/7).
+- **SI-prefix composition with the ohm unit (`\Omega`) — 2026-12-06**,
+  closing the one remaining gap the general SI-prefix system above
+  deliberately deferred: `kΩ`, `MΩ`, `µΩ`/`uΩ` (both spellings), `nΩ`,
+  `mΩ`, `cΩ` now all compose and evaluate correctly.
+  - **Removed `PREFIXABLE_UNITS`'s own `\Omega` filter** — the original
+    exclusion was caution, not a proven blocker. Confirmed empirically
+    (throwaway MathField, the project's standard jquery+mathquill.min.js
+    harness) before touching any code: typing a prefix immediately
+    followed by a typed/inserted `\Omega` produces the plain
+    concatenated literal string every time, with no space anywhere —
+    true for an ASCII-letter prefix (`k` then `\Omega` → `"k\Omega"`)
+    AND for `\mu` itself (`\mu` then `\Omega` → `"\mu\Omega"`, two
+    adjacent command tokens). This genuinely differs from the already-
+    documented `\mu`-then-plain-letter case (`\mu` then `F` → `"\mu
+    F"`, WITH a space) — MathQuill's letter-command disambiguation only
+    inserts a space when a command token is immediately followed by a
+    literal letter that could extend the command's own name; a
+    following backslash-led command token is never ambiguous that way.
+    `UNIT_SEED_VALUES`'s existing generic prefix×base loop then produces
+    every correct seed (`"k\\Omega"` → 1000, `"\\mu\\Omega"` → 1e-6,
+    ...) with zero further code change, exactly as expected.
+  - **The one real code fix needed**: the existing `UNIT_LABEL_DISPLAY`-
+    building loop was `\mu`-prefix-specific (`"\\mu" + u.symbol` → `"µ"
+    + u.symbol`), which would have produced the wrong, literal-text
+    entry `"\\mu\\Omega"` → `"µ\\Omega"` once Ω joined
+    `PREFIXABLE_UNITS`, instead of the correct `"µΩ"`. Added a `display`
+    field to each `UNIT_PREFIXES` entry (equal to its own `token` except
+    `"\\mu"`, which displays as `"µ"`), then replaced that loop with one
+    fully generic version: `UNIT_LABEL_DISPLAY[p.token + u.symbol] =
+    p.display + (UNIT_LABEL_DISPLAY[u.symbol] || u.symbol)` — the
+    fallback-to-`u.symbol` half is what makes every *other* base's
+    compound (`"µF"`, `"kN"`, ...) come out unchanged, while the
+    `UNIT_LABEL_DISPLAY[u.symbol]` half (already seeded with `"\\Omega"
+    -> "Ω"` earlier in load order) is what makes every Ω compound come
+    out as the real glyph (`"kΩ"`, `"µΩ"`, `"nΩ"`, ...) with no
+    Ω-specific code in the loop itself.
+  - Verified live end to end against the real running app (headless
+    Chromium + raw CDP over its native `WebSocket`, loading
+    `src/notebook.html` directly via `file://` — no `claude-in-chrome`
+    connection available this session): for `k`/`\mu`/`u`/`n`/`m`/`c`
+    all composed with `\Omega` via the real `createPendingLine`/
+    `convertToMath`/`insertChar`/`mathField.cmd("\\Omega")` sequence
+    (the exact same `.cmd()` call the real `Ctrl+Shift+O` keybinding
+    itself makes, confirmed by reading the keydown handler) — every
+    case produced the correct bare `.latex()` string (`"k\Omega="`,
+    `"\mu\Omega="`, ...), the correct evaluated quantity (seed value
+    divided back out to `1.000` in each unit), and the correct rendered
+    label in `appendQuantityResult()`'s own DOM (`kΩ`, `µΩ`, `uΩ`, `nΩ`,
+    `mΩ`, `cΩ`). Also confirmed the copy-out path: built a real `5k\Omega`
+    line and ran it through the actual `lineToDocEntry()`/
+    `readableLatexText()` functions the multi-line-selection Ctrl+C
+    feature uses, which already turns the composed token into `"5kΩ"`
+    with zero code changes needed there (its `\Omega`→`Ω` entry in
+    `GREEK_COMMAND_TO_UNICODE` is sourced from the same
+    `UNIT_LABEL_DISPLAY["\\Omega"]` and that function scans token-by-
+    token, not by exact full-string match, so it already handled a
+    composed symbol correctly). Did not separately re-verify the
+    matrix-cell quantity-display call site (`buildMatrixResultEl()`) —
+    it shares the identical `quantityDisplayParts()`/
+    `UNIT_LABEL_DISPLAY[label] || label` lookup already proven correct
+    above, with no Ω-specific branch of its own.
 - **Engineering notation (4 significant figures) for physical-quantity
   results — 2026-11-30**, the second half of the same user report that
   led to the layout fix above (`k:=110kN/m` then `k=`): once the result
@@ -2337,6 +2398,53 @@ below was verified by building (`bin/build`), running the backend tests
     manager: read the full diff directly (confirms the exact pattern
     above, no surprises), independently re-ran `bin/build`/`bin/test`
     (clean, 7/7).
+- **Statistical functions — general `normcdf(x, mu, sigma)`**, the
+  easy, previously-unstarted follow-on flagged in Phase 3's own entry
+  above: a general normal distribution with mean `mu`/stdev `sigma`,
+  instead of requiring the caller to pre-standardize to `z` themselves.
+  `normpdf` is untouched and stays standard-normal-only, not in scope.
+  - New `callNormCdfFn()` call-shape helper (next to `callBuiltin()`/
+    `callStatFn2()`): parses `x`, then optionally `,mu,sigma` — no
+    comma after `x` falls through to the exact same
+    `callBuiltin(normalCdfOf)`-equivalent 1-arg behavior as before
+    (same quantity guard, same `broadcastUnary()` over a range `x`).
+    The 3-arg form computes `normalCdfOf((x-mu)/sigma)`, also via
+    `broadcastUnary()` so `x` can still be a range value in either
+    form; `mu`/`sigma` are plain scalars (parsed with no
+    `flattenCollection()`/broadcast of their own), the same convention
+    `callStatFn2()`'s own scalar `p` argument already follows. Guards:
+    `mu`/`sigma` must not be quantity-valued (same "plain, dimensionless
+    number" error `callBuiltin()` already uses for `x`), and
+    `sigma <= 0` throws `"normcdf: sigma must be a positive number"`
+    (a domain error, not a silent `Infinity`/`NaN`). The F2 insertion-
+    menu entry and `BUILTIN_FUNCTION_NAMES` completion entry for
+    `normcdf` needed no changes — both already just insert/complete the
+    bare name, the same convention every other multi-arg builtin here
+    (`quantile`/`percentile`/`mod`/`gcd`/`choose`/`permute`) already
+    uses regardless of its arg count.
+  - Verified with a Node-level test (the evaluator functions copied
+    verbatim out of the file, including `broadcastUnary`/`isQuantityValue`
+    per this project's own "extract from the first real dependency"
+    lesson): 1-arg form unchanged, 3-arg form with `mu=0,sigma=1`
+    matches the 1-arg form exactly, `normcdf(10,10,2)=0.5` (x==mu is
+    always the median), a range `x` broadcasts correctly (one result
+    per element, confirmed element-wise against `normalCdfOf((xv-mu)/
+    sigma)`), `sigma=0`/`sigma=-1` both throw the sigma guard, a
+    quantity-valued `mu` or `sigma` both throw the dimensionless guard,
+    and the 2-arg form throws a clear parse error. Live-verified
+    separately in a real MathQuill field (headless Chromium over the
+    DevTools Protocol — `claude-in-chrome` not connected in that
+    environment) via `createPendingLine`/`convertToMath`/`insertChar`,
+    confirming every one of the above through the real UI/evaluator
+    path, not just the Node copy: `normcdf(0)=0.5`,
+    `normcdf(0,0,1)=0.5`, `normcdf(10,10,2)=0.5`, `normcdf(0,0,0)` and
+    `normcdf(0,0,-1)` both surface the visible `"⚠ normcdf: sigma must
+    be a positive number"` widget, `normcdf(0,1)` surfaces `"⚠ normcdf
+    expects 1 argument (x) or 3 (x, mu, sigma)"`, a range `r:=1…3` fed
+    through `normcdf(r,1,2)` returned three distinct comma-separated
+    values (not a single scalar or an error), and `q:=5kg` fed in as
+    `mu` via `normcdf(0,q,1)` surfaced the dimensionless-guard error.
+    `normpdf` itself untouched by any of this, per scope.
 - **Common CAS functions from Mathcad/Maple/Wolfram, Phase 1 of 2** —
   `floor(x)`/`ceil(x)`/`round(x)`, `mod(a,b)`, `gcd(a,b)`/`lcm(a,b)`,
   `dot(A,B)`/`cross(A,B)`/`norm(A)`, and `identity(n)`, per the research
@@ -3805,3 +3913,838 @@ below was verified by building (`bin/build`), running the backend tests
     unless the test harness overrides `target` via
     `Object.defineProperty` before dispatch (previously only documented
     for `Ctrl+<letter>` combos specifically; this generalizes it).
+
+- **Continuous probability distributions needing the real Gamma
+  function — both stages shipped, closing out this entire `TODO.md`
+  item.** `gamma(x)`, `gammapdf(x,k,theta)`/`gammacdf(x,k,theta)`,
+  `chi2pdf(x,k)`/`chi2cdf(x,k)` (stage 1), then `tpdf(x,nu)`/
+  `tcdf(x,nu)`, `fpdf(x,d1,d2)`/`fcdf(x,d1,d2)`, `betapdf(x,a,b)`/
+  `betacdf(x,a,b)` (stage 2, final). The Gamma function itself (`gamma`)
+  is the only one of the eleven exposed directly as a builtin, per the
+  original scoping decision — `beta(a,b)` stays an internal-only helper.
+  - **Shared machinery.** `lnGammaOf(x)` — the Lanczos approximation
+    (Cornelius Lanczos, 1964, SIAM J. Numer. Anal.; the standard g=7,
+    N=9 coefficient set, written fresh from the public formula, not
+    copied from any existing Gamma-function package) — is the one
+    primitive every distribution's PDF/CDF routes through, always in
+    log space (a plain `Gamma(x)` overflows a double past x≈171, but
+    the ratios/products these PDFs/CDFs actually need stay finite far
+    beyond that). `regularizedLowerIncompleteGamma(s,x)` (stage 1) adds
+    a series expansion for `x<s+1` and a continued fraction (modified
+    Lentz's algorithm) for `x>=s+1`, both from the public A&S §6.5.29-
+    6.5.32 description. `lnBetaOf(a,b)` and
+    `incompleteBetaRegularized(x,a,b)` (stage 2) do the equivalent for
+    the ordinary and regularized incomplete BETA functions — the
+    regularized one via the A&S §26.5.8 continued fraction, also
+    modified-Lentz, using the symmetry relation `I_x(a,b)=1-I_{1-x}
+    (b,a)` to always evaluate on whichever side converges fast. None of
+    this is exposed as a builtin; `gamma(x)` alone is.
+  - **Dispatch**: all eleven functions use the same paren-gated
+    literal-substring match every other multi-letter builtin in this
+    file uses, added via two small shared call-shape helpers —
+    `callDistFn(name,fn)` (x broadcastable + 1 plain scalar parameter;
+    `chi2pdf`/`chi2cdf`/`tpdf`/`tcdf`) and `callDistFn2(name,fn)` (x
+    broadcastable + 2 plain scalar parameters; `gammapdf`/`gammacdf`/
+    `fpdf`/`fcdf`/`betapdf`/`betacdf`) — rather than one-off parsing
+    code per function. Checked empirically (a throwaway MathField
+    harness, jquery+mathquill.min.js) that none of the eleven names
+    collides with MathQuill's native `autoOperatorNames` table.
+  - **Domain conventions, consistent across all eleven**: every shape
+    parameter (`k`/`theta`/`nu`/`d1`/`d2`/`a`/`b`) throws a named
+    `"<fn>: <param> must be positive"` error when `<=0`; every
+    bounded-below/bounded PDF returns `0` outside its support rather
+    than throwing (`gammapdf`/`chi2pdf`/`fpdf` for `x<=0`; `betapdf` for
+    `x` outside `[0,1]`); every bounded CDF clamps to `0`/`1` outside
+    its support (`betacdf`) since a CDF is legitimately flat there, not
+    an error. `tpdf`/`tcdf` are the one deliberate exception — Student's
+    t has unbounded support, so `x` is never special-cased for `x<=0`.
+  - **One real numerical-edge-case fix, caught before it shipped, not
+    live**: `betapdf`'s log-space formula needs `(a-1)*log(x)` to
+    contribute exactly `0` when `a===1`, even though `x` can be exactly
+    `0` there (`Math.log(0)=-Infinity`, and `0 * -Infinity` is `NaN` in
+    JS, not `0`, even though the true term is `0^0=1`). Guarded
+    directly (`a===1`/`b===1` short-circuit to `0` regardless of what
+    `Math.log(x)`/`Math.log(1-x)` evaluate to) rather than relying on
+    IEEE-754 arithmetic to do the right thing, since here it doesn't.
+  - **Verification — stage 1**: `gammapdf`/`gammacdf`/`chi2pdf`/
+    `chi2cdf` cross-checked against known closed forms and each other
+    (chi-squared is exactly the `k=df/2, theta=2` Gamma special case).
+  - **Verification — stage 2, Node-level (55 checks, all passing)**:
+    `incompleteBetaRegularized` verified independently of the three
+    distributions that use it — `I_0.5(1,1)=0.5` (uniform case),
+    `I_0.3(a,a)+I_0.7(a,a)=1` for `a∈{2,3,5,10}` (symmetry), and the
+    general relation `I_x(a,b)=1-I_{1-x}(b,a)` holding for several
+    `(x,a,b)` triples never used to derive the implementation. Student's
+    t: `tpdf(0,1)=1/π≈0.31830988618` (Cauchy special case); `tcdf(0,nu)
+    =0.5` for `nu∈{1,5,30,1000}`; `tcdf(1,1)=0.75`, cross-checked
+    against the independent closed form `0.5+atan(1)/π`; `tpdf(1,10000)`
+    and `tcdf(1,10000)` both agree with this file's own `normpdf(1)`/
+    `normcdf(1)` to 4+ decimal places (large-`nu` → normal limit). F
+    distribution (no clean textbook decimal, so self-consistency +
+    cross-checks only): `fpdf(x,5,10)` and `fpdf(x,3,20)` both integrate
+    (Simpson's rule, `[1e-6,100]`, 20000 steps) to `1.0000002`/
+    `0.9999417`; `fcdf`'s own numerical derivative matches `fpdf` at
+    three `(x,d1,d2)` triples to 4 decimal places (FTC check);
+    `fcdf(0,5,10)=0`, `fcdf(10000,5,10)=1`; `fcdf(y/d1,d1,100000)`
+    agrees with this file's own `chi2cdf(y,d1)` to 3 decimal places for
+    two `(y,d1)` pairs (d2→∞ chi-squared limit). Beta: `betapdf(x,1,1)
+    =1` at `x∈{0,0.5,1}` (the `a===1`/`b===1` edge case, checked
+    exactly at the boundary points that matter); `betacdf(0.3,1,1)
+    =0.3`; `betapdf(0.5,2,2)=1.5`; `betacdf(0.5,2,2)=0.5`;
+    `betacdf(0,a,b)=0`/`betacdf(1,a,b)=1` for three `(a,b)` pairs.
+    Domain guards and out-of-support return values (not `NaN`/an
+    uncaught error) all confirmed for every function.
+  - **Verification — stage 2, live, against the real running app (not
+    just the Node extraction)**: served `src/` over a local HTTP
+    server, drove a real headless-Chromium instance over the DevTools
+    Protocol (an explicit, freshly-created `--user-data-dir`, never the
+    system default profile, per this project's own documented near-miss
+    lesson), and called the app's own real global `evaluateLatex()`
+    directly — confirmed `tpdf(0,1)=0.31830988618`, `tcdf(0,5)=0.5`,
+    `tcdf(1,1)=0.75000000000000018`, `betapdf(0.5,2,2)=1.5`,
+    `betacdf(0.5,2,2)=0.50000000000000011`, `betapdf(0,1,1)=
+    betapdf(1,1,1)=1` (both edge cases) all matching the Node-level
+    numbers to float precision. Confirmed every domain guard
+    (`nu<=0`/`d1<=0`/`d2<=0`/`a<=0`/`b<=0`) throws its named message,
+    and — exhaustively, every parameter position of every one of the 6
+    new functions (18 cases) — that a unit-bearing quantity (`5kg`) in
+    any argument position throws the dimensionless guard. Confirmed a
+    range value for `x` broadcasts correctly through both new call
+    shapes (`tpdf(r,5)` for `r=[0,1,2,3]` via `callDistFn`;
+    `betapdf(r,2,2)` for `r=[0.2,0.5,0.8]` via `callDistFn2`), each
+    cross-checked against a hand-computed expected array. Then drove
+    the real UI-level pipeline end to end — `createPendingLine()` →
+    `convertToMath()` → `insertChar()` character-by-character exactly
+    as a real keystroke would, including the final `"="` — and read
+    back the rendered result widgets: `tpdf(0,1)=` displays `0.31831`,
+    `tcdf(1,1)=` displays `0.75`, `fcdf(0,5,10)=` displays `0`,
+    `fcdf(10000,5,10)=` displays `1`, `betacdf(0.3,1,1)=` displays
+    `0.3`, `tpdf(1,10000)=` displays `0.241959` (matching `normpdf(1)`
+    to 4 decimals); `tpdf(1,-5)=` and `betapdf(0.5,0,2)=` both correctly
+    surface the visible `"⚠ <message>"` error widget (confirming the
+    existing error-display machinery needed no changes for these new
+    builtins). Confirmed all six names present in the inline-completion
+    candidate list and the F1 help table/F2 insertion menu updated in
+    the same style as every other builtin on this page.
+  - Help-modal table, `F2` insertion-menu Statistics section, and the
+    inline-completion candidate list all updated in the same spots and
+    style stage 1 already established for `gamma`/`gammapdf`/`chi2pdf`.
+
+- **2026-12-06 — Shipped `roots(expr,x,a,b)`, the real-roots-only
+  scoped-down version of TODO.md's "General polynomial root-finding"
+  item** (the full general, complex-inclusive version remains out of
+  scope — see `TODO.md`'s own rewritten bullet for why). Finds every
+  REAL root of `expr` as a function of `x` (the same generality
+  `solve(expr,x)` already has — any expression, not literally
+  restricted to polynomials) within the closed interval `[a,b]`:
+  samples `expr` at `ROOTS_SAMPLES=2000` evenly-spaced points, records
+  an exact-zero sample directly, bisection-refines every adjacent pair
+  of samples with strictly opposite sign (bisection rather than
+  Newton's method — a verified sign-change bracket is bisection's own
+  guaranteed-convergent ideal case, sidestepping every one of
+  `newtonSolve()`'s own zero-derivative/divergence failure modes),
+  dedupes anything within `1e-6`, and returns every result as a sorted
+  column matrix (always a matrix, even for one root). A sample that
+  throws or comes back non-finite is skipped as a gap, not aborted
+  over; a quantity-valued sample aborts the whole call instead (a
+  structural mismatch, true uniformly across every sample point, not
+  something that varies by value). Throws `"roots: no real root found
+  in [a, b]"` (not an empty matrix) when nothing is found, matching
+  `solve()`'s own existing "did not converge" precedent. `expr`/`x` are
+  captured raw (`captureRawArg()`, `x` validated as a single bare
+  identifier the same way `solve()`'s own second argument already is)
+  since `expr` references `x` before it's bound to anything; `a`/`b`
+  are ordinary eager `parseExpr()` calls (not raw, not broadcastable),
+  guarded against both being quantity-valued and `a>=b`.
+  - **Node-level verification (11 checks, all passing)**, run against a
+    throwaway extraction of lines 1298-4934 of `notebook.html`
+    (`broadcast()`/`broadcastUnary()` through the end of
+    `evaluateLatex()`, including `findRealRoots()`): `roots(x^2-4,x,
+    -10,10)` → `{-2,2}`; `roots(x^3-6x^2+11x-6,x,-10,10)` → `{1,2,3}`;
+    `roots(x^2+1,x,-10,10)` throws "no real root found"; `roots(\sin
+    (x),x,-10,10)` → 7 roots, matching `{-3π,...,3π}` to 1e-5;
+    `roots(x,x,5,5)` and `roots(x,x,5,2)` both throw "a must be less
+    than b"; a unit-bearing `5kg` as `a` throws the dimensionless
+    guard; `x` pre-bound to `999` in `vars` is still correctly ignored
+    in favor of the raw substitution variable.
+  - **One required check's own numbers didn't produce the expected
+    outcome — confirmed empirically, exactly as the spec asked, rather
+    than assumed.** `roots((x-2)^2,x,-10,10)` was expected to
+    demonstrate the documented even-multiplicity gap (a double root
+    can't be found by sign-change detection) by throwing "no real root
+    found". It doesn't: with `ROOTS_SAMPLES=2000` over `[-10,10]`, the
+    grid step is exactly `0.01`, and `x=2` is an exact floating-point
+    multiple of that step (`-10 + 20*1200/2000 === 2` with zero FP
+    error) — the sampler lands dead-on `x=2` and records it directly
+    via the exact-zero check, before sign-change detection would ever
+    get a chance to miss it. This is a property of these specific
+    round numbers coinciding with the grid, not a flaw in the
+    even-multiplicity limitation itself: `roots((x-2.0003)^2,x,-10,10)`
+    (a double root deliberately off the grid) does throw "no real root
+    found", confirming the documented gap genuinely exists — it just
+    isn't demonstrated by the exact numbers in the original spec.
+    Verified both directions in Node AND live (see below).
+  - **Live verification, served `src/` over a local HTTP server, driven
+    with an isolated headless-Chromium instance over the DevTools
+    Protocol** (explicit fresh `--user-data-dir`, confirmed distinct
+    PID/profile from any real desktop browser window per this
+    project's own documented near-miss lesson) — drove the real
+    `createPendingLine()`/`convertToMath()`/`insertChar()` pipeline
+    character-by-character exactly as a real keystroke would (including
+    an explicit `mathField.keystroke("Right")` after each exponent, to
+    step out of MathQuill's own non-auto-exiting superscript block —
+    typing `x^2-4...` with no exit silently types the rest inside the
+    exponent), then read back the rendered result widgets:
+    `roots(x^2-4,x,-10,10)=` renders a 2-row matrix `{-2,2}`;
+    `roots(x^3-6x^2+11x-6,x,-10,10)=` renders `{1,2,3}`;
+    `roots(x^2+1,x,-10,10)=` surfaces the visible `"⚠ roots: no real
+    root found in [a, b]"` error widget; `roots((x-2)^2,x,-10,10)=`
+    renders a 1-row matrix `{2}` (the grid-coincidence case above,
+    confirmed live, not just in Node); `roots(\sin(x),x,-10,10)=`
+    renders a 7-row matrix matching the Node-level values to full float
+    precision (confirming radians, not degrees); `roots(x,x,5,5)=` and
+    `roots(x,x,5,2)=` both surface "⚠ roots: a must be less than b";
+    `roots(x,x,5*kg,10)=` surfaces the dimensionless-quantity guard; and
+    — on a document with an earlier line `x:=999` — a later
+    `roots(x^2-4,x,-10,10)=` still correctly renders `{-2,2}` (confirming
+    `x` is captured as the raw substitution-variable name, not resolved
+    against the pre-existing document variable of the same name).
+    Separately confirmed the F1 help-modal table includes a
+    `roots(expr,x,a,b)` row (documenting both the real-roots-only scope
+    and the even-multiplicity limitation) and `"roots"` is present in
+    `BUILTIN_FUNCTION_NAMES` for inline completion. No `F2` insertion-menu
+    button was added — confirmed `solve` itself has none either, so
+    `roots` matches that existing precedent rather than inventing new
+    `F2` coverage `solve` never got.
+
+- **2026-12-07 — Fixed Enter at the start of the first line not pushing
+  it down.** User report: "when i am the left of the first line and i
+  press enter the line does not move downward." Routed to the
+  `debugger` subagent.
+  - **Root cause**: not structurally specific to the first line —
+    `onEnter()` (the shared Enter chokepoint for math/graph/pending/
+    heading/text-field lines) has always unconditionally inserted a new
+    blank line AFTER the current one and moved focus there, ignoring
+    cursor position entirely, for every line (confirmed live: a real
+    CDP `Input.dispatchKeyEvent` Enter at the explicit absolute start of
+    both a line-1 `"abc"` AND a line-2 `"xyz"` each produced a new blank
+    line appended below, not one pushed above). That's README.md's own
+    documented design for lines 2..N ("Enter starts a new line"), not a
+    bug there, because the identical effect is already reachable for
+    any of those by moving to the END of the line just before it and
+    pressing Enter. The genuine gap: the very first line has no line
+    before it, so that equivalent path doesn't exist for it — Enter at
+    its absolute start was the only possible way to ask for a new first
+    line, and nothing implemented it.
+  - **Fix**: added `insertLineBefore()` (mirrors the existing
+    `insertLineAfter()`) and `cursorAtLineLeftEdge(line)` — true only
+    when the cursor sits in the field's own outermost MathQuill block
+    with no left sibling (math/graph lines, mirroring the existing
+    `cursorAtFieldRoot()` check) or at contenteditable offset 0 via the
+    existing `caretOffsetIn()` (pending/heading lines); deliberately
+    always `false` for matrix/program/text-field lines, whose own Enter
+    has always unconditionally moved below regardless of cursor
+    position per README's own spec for each. `onEnter()` now takes the
+    "insert before, leave `line` itself where it is" branch only when
+    `indexOf(line) === 0 && cursorAtLineLeftEdge(line)`; every other
+    line/position combination — including cursor-at-start of line 2+,
+    and cursor at a NESTED sub-block's own left edge (e.g. a fraction's
+    numerator) on the first line — falls through to the exact prior
+    "insert after" behavior, unchanged.
+  - **Verified live** (headless Chromium over the DevTools Protocol,
+    real `Input.dispatchKeyEvent` Enter keystrokes, not
+    `.keystroke("Enter")` — per this project's own documented MathQuill/
+    CDP gotcha for why that distinction matters): first-line math
+    (`12+34`), graph (`x^2`), pending (`abc`), and heading (`My Title`)
+    lines, cursor moved to the absolute left edge, each correctly
+    produced a new blank line ABOVE with the original content/cursor/
+    focus staying exactly where it was, now one line down. Regression-
+    checked: the identical cursor-at-start Enter on a non-first line
+    (idx 1) still inserts below as before; cursor at the END or MIDDLE
+    of the first line still inserts below as before; cursor at a
+    fraction numerator's own left edge (nested, not the field's true
+    root) on the first line still inserts below, correctly distinguished
+    from the field's absolute edge; a matrix/text-field line as line 1
+    is entirely unaffected (confirmed `cursorAtLineLeftEdge()` returns
+    `false` for both types, and matrix's own Enter routes through the
+    separate, untouched `exitMatrix()`, never through `onEnter()` at
+    all). `node --check` on the extracted script passes.
+  - **Accepted limitation, stated deliberately**: matrix/program/
+    text-field lines as the document's first line still don't get this
+    push-down behavior even with the cursor at their own nominal
+    "start" — left this way because each of those types' Enter is
+    already documented (README.md) to unconditionally finish-and-move-
+    below regardless of cursor position, and extending "absolute left
+    edge" to a multi-field block introduces its own ambiguity (which
+    field/row counts as "the start"?) not needed to resolve the
+    reported bug.
+
+- **2026-12-07 — Full Word-vs-livesheet cross-line editing behavior
+  pass (Enter/Backspace/Delete/arrow-key/Home-End boundary behavior,
+  every line type).** User report: "the settings of the lines are
+  still not working like in Microsoft word" — asked for a genuine
+  behavior matrix across Enter-splitting, Backspace, Delete, Home/End/
+  arrow-key line-crossing, and cross-line selection, covering every
+  line type, fixing every genuine gap and documenting any real scope
+  decision rather than guessing. Routed to the `debugger` subagent.
+  Every fix below was verified live (headless Chromium over the
+  DevTools Protocol, real `Input.dispatchKeyEvent` keystrokes, never
+  `.keystroke(...)`) with 35 passing before/after checks across both
+  the newly-fixed behavior and a deliberate regression pass over every
+  adjacent case the fixes could plausibly have touched.
+  - **The headline finding: a confirmed, silent DATA-LOSS bug, not
+    just a missing feature.** `deleteOutOf` (MathQuill's own Backspace/
+    Delete-at-a-field's-edge callback) fires the INSTANT the cursor
+    sits at that edge with nothing immediately adjacent in that
+    direction — regardless of whether the field still holds content
+    further away. Every single `deleteOutOf` handler in this file
+    (`onDeleteOutOf` for math/graph lines, `matrixDeleteOutOf`,
+    `onProgramDeleteOutOf`, `onTextMathDeleteOutOf` for text-field
+    math regions) carried an explicit comment claiming the opposite —
+    "MathQuill only calls this once the field is already empty" — and
+    had NO actual emptiness check, just an unconditional remove.
+    Confirmed live across all four: typing real content into a line
+    (`"99"` on a math line, `"77"` into a program statement, `"42"`
+    into a text-field math region, `"5"` into a 1x1 matrix, `"2"` into
+    a 2-row matrix's last row), moving the cursor to that field's
+    absolute LEFT edge (`moveToLeftEnd()`/Home), and pressing a single
+    real Backspace silently DELETED THE WHOLE LINE/CELL/STATEMENT,
+    discarding its content, in every one of those five cases — not a
+    rare nested-fraction edge case, but the ordinary, ever-present
+    "cursor happens to be at a field's own start" position. Almost
+    certainly the actual mechanism behind the user's report, or at
+    minimum a severe adjacent bug in the same area. Fixed by adding
+    the actually-missing emptiness check to each handler (field/cell/
+    statement's own `.latex() === ""`, or `isLineEmpty()` for an
+    adjacent line — see below) before any destructive removal — a
+    pure correctness fix (restores each handler's own ALREADY-
+    documented/intended behavior), not a new design. Confirmed the
+    genuinely-empty case (the feature's real, intended behavior) still
+    works unchanged in every one of the five scenarios.
+  - **New generic `isLineEmpty(line)` helper** — "has nothing been
+    typed here" across every line type (pending/heading via
+    `textContent`, math/graph via `.latex()`, matrix via its own
+    1x1-empty-cell convention, text via the existing `isTextLineEmpty()`;
+    program is never reported empty, since a program always reverts to
+    "pending" the instant it's actually emptied — see
+    `revertProgramToPending()`'s callers). Used by every new
+    boundary-crossing Delete/Backspace case below to decide "removing
+    the adjacent line loses nothing" when a real content MERGE isn't
+    well-defined for that type.
+  - **Enter-splitting, generalized and extended**:
+    - The prior fix's own `indexOf(line) === 0` gate on "insert a blank
+      line BEFORE instead of after" was itself still a bug for every
+      OTHER line at its own absolute left edge: confirmed live that
+      Enter at the exact start of a non-first line's text produced the
+      blank line AFTER the original text with focus stranded there,
+      instead of Word's actual behavior (blank line BEFORE, cursor
+      stays glued to the unchanged original text, now one line down).
+      Generalized the check to every line regardless of index — the
+      mechanism (`insertLineBefore()`) was never actually index-
+      specific, only the OLD trigger condition was overly narrow.
+    - **New: Enter in the MIDDLE of a pending/heading line's text now
+      genuinely splits it Word-style** (`splitLineAtCursor()`) —
+      before-cursor text stays on this line, after-cursor text moves
+      to a new line right after it, of the SAME heading level (Word's
+      own "splitting a styled paragraph preserves that style for both
+      halves"), cursor at the start of the moved text. The OLD
+      behavior silently discarded everything after the cursor
+      (inserted an unconditional blank line after, ignoring the
+      existing text entirely) — confirmed this was a real, previously-
+      unflagged gap, not merely untested.
+    - Deliberately NOT extended to math/graph/matrix/program lines —
+      each is one discrete, self-contained equation/structure, not
+      prose; splitting one LaTeX tree into two at an arbitrary cursor
+      position has no single well-defined meaning. Their Enter stays
+      the unconditional "insert after" behavior exactly as before
+      (matches README's own already-documented, cursor-position-
+      independent Enter for matrices/program blocks) — confirmed live,
+      unchanged.
+    - **New, Word-accurate nuance on the left-edge case**: the new
+      blank line inserted BEFORE a heading now ALSO becomes that same
+      heading level (Word: splitting with nothing before the cursor
+      preserves style on both halves) — but the blank line inserted
+      AFTER a heading (the already-existing end-of-line case) stays
+      plain "pending," left completely unchanged, because that
+      actually already matches a different, specific real Word
+      convention (a heading style's default "style for the following
+      paragraph" is Normal/body text, by design, so you don't end up
+      with a document of ten consecutive headings) — confirmed via
+      reasoning from Word's own documented style-inheritance behavior,
+      not a guess; the project's pre-existing behavior for that one
+      case turned out to already be correct by coincidence.
+  - **Backspace/Delete, Word-style merge for pending/heading lines**:
+    Backspace at the absolute START of a non-empty pending/heading
+    line now merges its text onto the END of the previous line, and
+    Delete at the absolute END of one now merges the NEXT line's text
+    up — both land the cursor exactly at the join point. Confirmed
+    there was previously NO Delete-key handling anywhere in this file
+    at all (grepped the whole file for the literal string `"Delete"` —
+    zero matches before this fix), so Delete was a universal, silent
+    dead key throughout the entire app before this pass. Both merges
+    only perform a REAL text join when the adjacent line is ALSO
+    pending/heading (unambiguous: plain text into plain text); when
+    the adjacent line is a structured type (math/matrix/graph/program/
+    text), merging plain text into it has no well-defined meaning, so
+    that combination stays a deliberate no-op — EXCEPT the safe
+    degenerate case of the adjacent line being completely empty
+    (`isLineEmpty()`), where removing it loses nothing (the Delete-side
+    mirror of Backspace already removing an empty adjacent line).
+  - **Delete-at-boundary added for math/graph/matrix/program lines**
+    (the task's own explicit scope for these types: boundary-crossing
+    only, not their internal field-editing model) — same "remove the
+    next line only if it's completely empty, otherwise no-op" rule as
+    `onDeleteOutOf`'s backward-direction fix above, wired into
+    `matrixDeleteOutOf`'s/`onProgramDeleteOutOf`'s own `dir === MQ.R`
+    branch (previously both hard-returned immediately for any
+    direction other than Backspace — Delete had no effect at all on
+    these line types either). The program case is scoped to the
+    program's own LAST field in reading order only, so an interior
+    statement's own forward edge stays untouched (internal navigation,
+    out of scope) — mirrors the matrix case already correctly scoping
+    its OWN Backspace behavior to only the trailing cell.
+  - **New: ArrowLeft/ArrowRight boundary-crossing for pending/heading
+    lines.** Confirmed this was the one line-type/direction combination
+    missing it entirely (every MathQuill-based line type already had
+    it via `onMoveOutOf`/`matrixMoveOutOf`/`onProgramMoveOutOf`) — Left
+    at a pending/heading line's absolute start, or Right at its
+    absolute end, now steps into the end/start of the adjacent line,
+    matching the standard convention every other line type already
+    had.
+  - **New: ArrowUp/ArrowDown boundary-crossing for program fields.**
+    Confirmed there was no ArrowUp/ArrowDown handling anywhere for a
+    program field before this fix (math/graph fields and matrix cells
+    already had it). Scoped to the program's own FIRST/LAST field in
+    reading order (`cursorAtFieldRoot()`, the same gate a plain math/
+    graph line's own field already uses), so Up/Down on an interior
+    statement stays untouched (internal program navigation, already
+    covered by Tab/Left/Right).
+  - **Confirmed via regression (unchanged by this pass)**: Home/End on
+    a pending/heading line already correctly jump to that line's own
+    start/end (not the whole document) via the browser's native
+    contenteditable behavior; `Shift+Home`/`Shift+End` (jump to the
+    first/last line of the whole document) and `Shift+ArrowUp`/
+    `Shift+ArrowDown` (the existing whole-LINE multi-select-and-copy
+    feature) are both completely unaffected; matrix Up/Down row-
+    stepping is unaffected; mid-line Backspace/Delete (plain single-
+    character deletion, not at either edge) still falls through to
+    native contenteditable behavior unchanged; a math line's Enter
+    mid-expression still unconditionally inserts a blank line after.
+  - **Explicitly escalated, NOT built — a real product/scope decision,
+    not a bug fix**: genuine Word-style cross-line TEXT-RANGE selection
+    (Shift+Arrow extending a sub-line-granularity selection that can
+    start/end in the middle of any line, then Backspace/Delete/typing
+    replacing the whole selected range) does not exist in this app at
+    all, confirmed live: `Shift+ArrowDown` from the middle of a line's
+    text does NOT extend the browser's native `Selection`/`Range`
+    object across the line boundary (confirmed via
+    `window.getSelection().toString()` staying empty and anchor/focus
+    nodes staying on the original line) — it instead triggers the
+    ALREADY-SHIPPED, entirely different whole-LINE multi-select-and-
+    copy feature (2026-12-03), which already occupies that exact
+    keystroke for a deliberately coarser (whole-line-only) selection
+    granularity. Building genuine Word-style text-range selection
+    would need either a different keybinding than Word's own
+    convention (since `Shift+Arrow` is already claimed) or a redesign
+    of the existing whole-line feature to disambiguate "Shift+Arrow at
+    a line edge = extend by whole line" from "Shift+Arrow mid-line =
+    extend a sub-line range" — plus real new design work for what
+    typing/Backspace/Delete do when a selection spans INTO or OUT OF a
+    structured math/matrix/program field (replacing part of a LaTeX
+    tree with a selection anchor inside it has no obvious single
+    meaning). Exactly the scale of decision the task asked to flag
+    rather than guess at — surfaced to the manager, not built.
+- **2026-12-07 — Genuine Word-style cross-line text-RANGE selection,
+  built.** The feature escalated (not built) by the pass just above,
+  with its two open design decisions (keybinding, selection model)
+  resolved by the manager, then routed to `frontend` as a normal build
+  task. `Alt+Shift+ArrowLeft`/`Alt+Shift+ArrowRight` now extend a
+  genuine character-granularity selection that can start or end in the
+  middle of any pending/heading line's own text and spans across line
+  boundaries — a capability this app never had before at any
+  granularity finer than a whole line. Plain `Shift+ArrowUp`/
+  `ArrowDown` (the existing whole-line-only selection, shipped
+  2026-12-03) is untouched: confirmed live via regression that it still
+  selects whole lines and its own `Ctrl+C` still produces the same
+  readable per-line text, with the new selection's own `textSelection`
+  state confirmed to stay inactive throughout.
+  - **A brand-new selection model (`textSelection`), not the native
+    browser `Selection`/`Range`** — confirmed structurally in the design
+    pass that each notebook line is its own separate `contenteditable`
+    island (and math/matrix/graph/program lines are MathQuill fields,
+    not DOM text at all), so a native `Range` genuinely cannot span
+    them. Mirrors `lineSelection`'s own anchor+focus shape
+    (`anchorIdx`/`focusIdx`) but adds `anchorOffset`/`focusOffset`: a
+    real character offset into that end's own line when it's pending/
+    heading, or `null` meaning "this end's line is a structured math/
+    matrix/graph/program/text line, included as one atomic whole" —
+    there is no partial-selection state into a structured line's own
+    MathQuill tree anywhere in this feature, by design.
+  - **Extending** (`textSelectionStepRight()`/`textSelectionStepLeft()`)
+    moves the focus one character, or one whole atomic structured line,
+    per press — crossing a line boundary happens in the exact same
+    step as running off the current line's end, mirroring the plain
+    `ArrowLeft`/`ArrowRight` boundary-crossing fix shipped the same day
+    as the design pass. Landing on or passing through a structured
+    line always selects it as one atomic whole in a single step; there
+    is no way to end extension "half inside" one. Confirmed live
+    (headless Chromium over the DevTools Protocol, real
+    `Input.dispatchKeyEvent` keystrokes — `.keystroke()` silently no-ops
+    for this, see `livesheet-live-verify`): repeated `Alt+Shift+Right`
+    from mid-line grows the highlight character by character, crosses
+    cleanly into a math line as one atomic step, then crosses back out
+    into the following pending line and correctly resumes
+    character-granularity extension there.
+  - **Deletion/replace while active** (`deleteTextSelection()`):
+    `Backspace`/`Delete` remove exactly the covered range with no
+    insertion; typing any single plain character removes the same
+    range and inserts that character at the join point. Every fully-
+    covered line (any structured line, or a pending/heading line
+    passed all the way through while extending) is removed outright;
+    a partially-covered pending/heading end is trimmed to just its
+    surviving substring. When both ends are partially-covered pending/
+    heading lines, the survivors are merged via the EXISTING
+    `mergeLineIntoPrevious()` exactly as the design called for; the
+    other three end-type combinations (one or both ends a removed
+    structured line) each have their own explicit handling, including
+    the degenerate case where every line the selection touched gets
+    removed outright — a fresh blank pending line is inserted at that
+    exact spot (`insertPendingLineAtIndex()`) so there's always
+    somewhere for the join point/typed character to land. Confirmed
+    live across every shape: a 3-line selection (partial pending +
+    whole math line in the middle + partial pending) typed-over and
+    Backspace/Delete-only; a single whole math line selected and
+    typed-over; two consecutive whole math lines selected and
+    typed-over; and a backward (`Alt+Shift+Left`) extension crossing a
+    whole math line into a partially-covered pending line on the far
+    side, typed-over.
+  - **`Ctrl+C`** copies the same composite way as the plan specified:
+    `textSelectionClipboardText()` contributes the raw covered
+    substring for a partial pending/heading end (already plain,
+    readable text) and the exact same `lineToDocEntry()` +
+    `readableLatexText()` text the whole-line feature already produces
+    for every fully-covered line, joined with `"\n"`. Confirmed live
+    against the real `window.__pendingClipboardText` global the
+    `"livesheet:copy"` navigation trick reads (same mechanism the
+    whole-line feature already uses — see that feature's own comment
+    for why this goes through Qt's `QClipboard` instead of
+    `navigator.clipboard.writeText()`).
+  - **Visual highlight**: a fully-covered line (any type) gets a new
+    `.text-range-selected-line` class — the identical tint as the
+    whole-line feature's own `.line-selected`, kept as a separate class
+    so the two independent selection features never fight over
+    ownership of one shared class. A partially-covered pending/heading
+    line instead gets the covered SUBSTRING actually wrapped in an
+    inline `<span class="text-range-selected-partial">`, built via
+    `createTextNode()`/a fresh child element rather than `innerHTML`
+    (so arbitrary typed text, including a literal `<`/`&`, never needs
+    escaping) and un-wrapped back to a single flat text node
+    (`line.el.textContent = line.el.textContent`) on every re-render —
+    a class toggle alone (the whole-line approach) can't express
+    "highlight part of this line's own text," which is exactly the gap
+    the task's own spec flagged ahead of time.
+  - Confirmed via a live CDP session that the pure logic is
+    structurally sound across every branch (both-partial-merge,
+    whole+partial in either order, whole+whole, and the single-line
+    partial-replace case), not just the specific scenarios named in the
+    task's own verification checklist — each exercised with real
+    keystrokes against the real MathQuill fields and real `lines[]`
+    array, not a Node-level copy of the logic alone.
+
+- **2026-12-09 — Manager-done: heading/text-field color and font-size
+  pass, per direct user request.** `.line.heading-title` (Title),
+  `.line.heading-paragraph` (Paragraph), `.line.heading-subparagraph`
+  (Subparagraph) and `.line.text-line` (the text-field line type) each
+  got an explicit `color` for the first time (previously unset,
+  inheriting the theme's own `--ink`): `#00008b` (standard dark blue),
+  `#3b5fc0` (a lighter blue), `#7a9ee0` (lighter still), and `#000000`
+  (black) respectively. `.line.text-line`'s own `font-size` also
+  dropped from `1.3em` to `0.95em` so the four now decrease strictly
+  in the order the user asked for — Title (`1.9em`) > Paragraph
+  (`1.25em`) > Subparagraph (`1.05em`, unchanged) > Textfield
+  (`0.95em`, was previously the second-LARGEST of the four, bigger
+  than both Paragraph and Subparagraph). Small enough (four CSS rules)
+  to do directly rather than round-trip through a subagent, and done
+  immediately/synchronously specifically to avoid a concurrent-edit
+  collision with the other `notebook.html`-touching work delegated
+  the same session. `node --check` and a full `./bin/build` both
+  confirmed clean; not live-verified in a browser (pure CSS, low risk,
+  and the build's own successful render pipeline load is the real
+  smoke test here).
+  - **Flagged, not fixed, pending user confirmation**: literal black
+    text on the text-field line type is only readable in this app's
+    light/"paper" theme (`--bg: #ffffff`). In the default dark theme
+    (`--bg: #0e0e10`, near-black), black text on a near-black
+    background is effectively invisible. Implemented exactly as
+    requested rather than silently substituting a different color,
+    since this is a reversible, low-stakes styling choice the user
+    may already intend only for light mode (or use predominantly) —
+    but worth a follow-up if dark-mode use makes this a real problem.
+
+- **2026-12-09 — Text fields: `Ctrl+Shift+4` direct keybinding, true
+  multi-line content via `Shift+Enter`, and word-processor-style
+  `Tab`/`Shift+Tab` indenting, per direct user request.** Three
+  additive changes, all scoped to plain-prose text segments only
+  (`wireTextSegmentKeydown()`, ~line 9860) — an embedded math region's
+  own Tab/Enter (`createTextMathField()`) is completely untouched.
+  - `Ctrl+Shift+4` is a direct keyboard shortcut for the F2 menu's own
+    existing "line-text" action (`f2NewLine(convertToText)`), added
+    right alongside the Ctrl+Shift+1/2/3 heading block in the global
+    keydown listener. Unlike the heading shortcuts, it has NO "only an
+    untouched pending line" precondition — `f2NewLine()` already
+    inserts a new line after whatever's currently focused (or a fresh
+    one if nothing is), so it works from anywhere, confirmed live from
+    a non-empty math line. Matched on `e.code === "Digit4"`, not
+    `e.key`, for the same layout-independence reason the Ctrl+Shift+1/
+    2/3 block documents.
+  - `Shift+Enter` inserts a literal `"\n"` within the current segment
+    via a new `insertTextAtCaretInSegment()` helper — purely additive;
+    plain `Enter`'s existing "finish the whole line" behavior is
+    completely unchanged (checked and still regresses correctly).
+  - `Tab`/`Shift+Tab` now insert a literal `"\t"` at the caret instead
+    of navigating between segments — the segment-to-segment
+    navigation they used to do is gone for plain prose specifically.
+    `ArrowLeft`/`ArrowRight` (unchanged code — confirmed byte-for-byte
+    identical to before this change) remain the way to move between
+    segments and in/out of the whole text-field line; confirmed live
+    they still do.
+  - **A real, non-obvious browser bug found and fixed during live
+    verification, not anticipated by the design**: when a literal
+    `"\n"` lands as a text segment's own LAST character (the ordinary
+    "Shift+Enter at the end of what you've typed so far" case),
+    Chromium's native text-insertion silently snaps the very next
+    keystroke to land BEFORE that newline instead of after it — even
+    though `window.getSelection()` correctly and stably reports the
+    caret's own Range offset as being after it. Confirmed via a
+    genuine CDP `Input.insertText` call and a real `Input.
+    dispatchKeyEvent`, not just a `document.execCommand` artifact —
+    and confirmed it's specifically a trailing LINE BREAK that's
+    affected (a trailing `<br>` has the identical bug; a trailing
+    `"\t"` does not). This is the well-known "a trailing `<br>` needs
+    a filler node to be reachable" contenteditable quirk, just
+    manifesting for a raw `"\n"` text character. Fixed with the
+    standard remedy: `insertTextAtCaretInSegment()` appends an
+    invisible `TEXT_SEGMENT_CARET_MARKER` (`"​"`) right after a
+    newline that would otherwise be the segment's last character, and
+    leaves the caret sitting between the two — real (if invisible)
+    content after the newline is what stops Chromium from snapping
+    back. A pre-existing marker at the caret (repeated `Shift+Enter`,
+    or `Tab` right after one) is trimmed back out first so it never
+    accumulates more than one. The marker is stripped via a new
+    `stripTextSegmentMarker()` at both places that read a text
+    segment's raw `textContent` for output rather than live editing —
+    `lineToDocEntry()` (export/clipboard) and `collectDocumentForSave()`
+    (save/load) — so it can never leak into exported or saved text.
+  - Help modal's "Text fields" table updated: the line-type table's
+    own text-field row and the "Text fields" section both now mention
+    `Ctrl+Shift+4`; the old single "Tab/Shift+Tab/arrows" row is split
+    into separate prose-indent, math-region-navigation, and
+    arrows-only rows reflecting the new split behavior.
+  - Live-verified via the DevTools-Protocol CDP fallback
+    (`claude-in-chrome` not connected this session) against a fresh,
+    isolated headless Chromium instance (explicit `--user-data-dir`,
+    confirmed no port-bind collision with the environment's shared
+    chromium-headless service): `Ctrl+Shift+4` from a non-empty math
+    line creates and focuses a new text-field line without requiring
+    an empty pending line first; `Shift+Enter` + more prose lands both
+    lines of text in the same segment/line (`lines.length` unchanged,
+    exact combined text `"first line of prose\nsecond line of prose"`
+    confirmed, not just "contains a newline"); plain `Enter`
+    afterward still creates exactly one new notebook line (regression
+    check); `Tab` inserts a real tab character with measured non-zero
+    visible rendered width (not a no-op, not zero-width), doesn't
+    change `lines.length` or segment count, and leaves focus in the
+    same segment; `ArrowLeft`/`ArrowRight` still correctly cross
+    between a prose segment and an adjacent embedded math region; and
+    `Ctrl+Shift+1` (headings) still converts a pending line in place
+    with zero interference from the new `Ctrl+Shift+4` block.
+
+- **2026-12-09 — Fixed Save/Export silently swallowing the real OS-level
+  reason a write failed.** User report: "saving as a file give an
+  error" — the exact text given was "Could not write to
+  /home/user/Documents/livesheet.json: Permission denied". That literal
+  string does not exist anywhere in this codebase, and the build was
+  confirmed current (no stale binary) — `Backend::saveDocument()`
+  (`src/backend.cpp`) only ever returned a bare `bool`, and `Main.qml`'s
+  `saveToPath()` showed a generic `"Failed to save %1"` with no OS
+  reason at all on failure; `exportLatex()`/`exportPdf()` had their own
+  separate, differently-worded `"Could not write " + path` with no
+  reason either. Live-reproduced the real gap instead (Ctrl+S against a
+  real now-missing directory from a prior session's persisted
+  `lastDocumentPath`): confirmed the actual current-build message is
+  the generic one, with zero mention of why. Separately confirmed via a
+  standalone `QFile::errorString()` probe that Qt's own OS-level
+  reason for a permission-denied directory is literally the string
+  `"Permission denied"` — i.e. the user's reported text is exactly the
+  natural, idiomatic message this codebase *should* have been showing
+  but structurally could not, since it never captured `errorString()`
+  anywhere. Fixed by changing `Backend::saveDocument()`'s return type
+  from `bool` to `QString` (`""` on success, else `"Could not write to
+  %1: %2"` with the real `QFile::errorString()` as `%2`), updating
+  `Main.qml`'s `saveToPath()` to use that string directly for
+  `showStatus()` on failure, and applying the identical `: %2` suffix
+  to `exportLatex()`/`exportPdf()`'s own pre-existing failure messages
+  for consistency (same `QFile::open()` failure shape, previously
+  worse off — no reason surfaced at all). Added a new QtTest
+  (`saveDocumentReturnsOsReasonOnFailure`) asserting the returned
+  message is non-empty and names the real reason; `bin/test` (11/11)
+  and `bin/build` both pass. Live-verified all of: (1) Save-As to a
+  nonexistent directory now shows `"Could not write to <path>: No such
+  file or directory"` (screenshot-confirmed against the rebuilt real
+  app); (2) Save-As to a genuinely writable path still shows `"Saved to
+  <path>"` and the file is actually written with correct content
+  (regression check — the success path is unaffected); (3) a Ctrl+S
+  resave to an already-known path still succeeds the same way; (4) the
+  Export dialog's "Export .tex" button, hit with the same kind of
+  nonexistent-directory path, now shows `"Failed: Could not write to
+  <path>: No such file or directory"` instead of the old no-reason
+  text. Deliberately did not change `loadDocument()`'s own silent-empty-
+  string-on-failure behavior (a missing/unreadable file during auto-
+  load or Open is still meant to degrade silently rather than show an
+  error — see its own doc comment) since that's a different, correct-
+  as-is contract, not the same gap. One thing left unconfirmed rather
+  than guessed: whether the user's literal reported path (`/home/user/
+  Documents/livesheet.json`) was a real `EACCES` (a `/home/user`
+  directory existing but unwritable on their machine) or something
+  else — on this dev machine `/home/user` doesn't exist at all, so the
+  identical path here produces `ENOENT` ("No such file or directory"),
+  not `EACCES`; the fix surfaces whichever reason is real in either
+  case, so this doesn't block the fix, but it's why the user's exact
+  wording couldn't be reproduced byte-for-byte, only the mechanism and
+  message *format* that would produce it.
+
+- **2026-12-09 — Widened compound-name-via-subscript to accept a
+  multi-letter word (`K_rate`, `F_total`), not just one letter/Greek
+  token or a plain integer — a follow-on to the 2026-12-04 `K_A`/`F_1`
+  feature above, per a tradeoff the manager presented and the user
+  explicitly resolved** (the user wanted longer, more descriptive
+  variable names; livesheet deliberately restricts bare identifiers to
+  one letter because a bare letter-run like `xy` already means implicit
+  multiplication, mirroring Mathcad — letting a bare run register as
+  ONE multi-letter name instead would make the same keystrokes mean two
+  different things depending on context. The user chose to widen only
+  the SUBSCRIPT half of the existing compound-name feature, never a
+  bare unprefixed run, keeping `xy` unconditionally `x*y` everywhere).
+  Implementation (`frontend`), entirely in `src/notebook.html`, exactly
+  the one change specified:
+  - `matchCompoundSubscriptAt()`'s content-validation step gained a
+    third accepted shape, `/^[a-zA-Z]+$/.test(raw)`, alongside the
+    existing single-identifier-token and plain-integer checks. Both of
+    this function's existing callers (`parseDefinitionLHS()` for
+    declaring `K_rate:=...`, and `evaluateLatex()`'s `parseAtom()` for
+    using `K_rate` in an expression) picked this up automatically with
+    no call-site changes, exactly as the function's own shared-helper
+    design intended.
+  - Updated the function's own header comment, two comments at its
+    call sites, and the F1 help-table row (`"Compound name via
+    subscript"`) to reflect the widened grammar.
+  - Confirmed live (real MathQuill fields, real `evaluateLatex()`, CDP
+    against a served copy of `src/notebook.html`) and in a throwaway
+    Node copy of the function: `K_{rate}:=5` then a later line
+    `K_{rate}=` reads back `5`; a bare `xy=` with `x:=3`,`y:=4` defined
+    still reads back `12` (implicit multiplication — explicit
+    regression check, confirmed completely unaffected since
+    `matchIdentifierAt()` itself, what a bare run of letters matches
+    against, was never touched); the existing `K_A`/`F_1`/`F_{12}`
+    single-letter/integer-subscript cases still resolve exactly as
+    before (regression). Confirmed the documented safe-degradation
+    case empirically rather than assuming it: typing `K`, `_`, `m`,
+    `a`, `x` live does NOT produce the literal text "max" for the new
+    regex to accidentally match — MathQuill's own `autoOperatorNames`
+    auto-tokenizes it mid-keystroke into `K_{\max}` (the native
+    upright-text max-function command), which contains a backslash and
+    so correctly fails the new `/^[a-zA-Z]+$/` check exactly like
+    before this change, falling through to the same pre-existing
+    `"subscript indexing requires a matrix variable"` error — no crash,
+    no new failure mode, byte-for-byte the same message a user would
+    have gotten before this widening. `bin/build` untouched (no C++
+    changes); this is a pure `src/notebook.html` grammar widening.
+
+- **2026-12-09 — Added a vector field plot, a third graph-line mode
+  alongside the existing 2D-curve/3D-surface pair**, per two design
+  questions the manager resolved with the user beforehand (not
+  re-derived by the implementing session): (1) input method — the user
+  defines two ordinary scalar component functions first (`P(x,y):=...`,
+  `Q(x,y):=...`, using this app's existing, completely unchanged
+  function-definition machinery), then plots with a new call shape,
+  `vectorfield(P,Q)`, typed into a graph line's own expression field —
+  no new inline vector-expression syntax; (2) arrow style — unit-length
+  arrows only (direction, not magnitude), the user's explicit choice
+  over magnitude-scaled arrows for simplicity. Implementation
+  (`frontend`), entirely in `src/notebook.html`:
+  - `isVectorFieldExpr()` checks whether the typed expression's raw
+    LaTeX literally starts with `vectorfield(` or `vectorfield\left(` —
+    checked in `renderGraph()` BEFORE `detectGraphMode()`'s own
+    evaluate-and-catch 2D/3D heuristic ever runs, since there's no
+    ambiguity to resolve for this syntax (unlike the 2D/3D case, which
+    genuinely needs to evaluate once to tell them apart).
+  - `matchVectorFieldCallArgs()`/`parseVectorFieldCall()` extract and
+    validate the two arguments: each must be a single bare identifier
+    (`matchIdentifierAt()`, the same token every other name in this
+    grammar uses) naming an already-registered entry in
+    `collectDefinitions()`'s own `defs.funcs` map, and each must take
+    exactly 2 parameters. A missing/undefined name or wrong arity
+    throws a clear, named error (`"vectorfield: Z is not a defined
+    function"`, `"vectorfield: T must take exactly 2 parameters (x,y),
+    got 1"`), caught in `renderGraph()` and shown via the existing
+    `appendErrorResult()` "⚠ message" widget (the same one a failed "="
+    evaluation on a math line already uses) rather than a crash or a
+    silent blank plot.
+  - `callDefinedFn2()` calls a plain `{params, body|program}` function
+    value with 2 arguments, reusing the EXACT calling convention
+    `evaluateLatex()`'s own `parseAtom()` function-call case already
+    uses (start from whatever vars are in scope, override just the
+    function's own parameter names, dispatch to `runProgram()` for a
+    program-block function body or `evaluateLatex()` otherwise) — no
+    new calling mechanism invented.
+  - `renderVectorField()` samples a `GRAPHVF_SAMPLES` (15) x 15 grid
+    over the SAME `[-GRAPH_DOMAIN, GRAPH_DOMAIN]` domain on BOTH axes
+    (reused for consistency, no new domain-customization syntax, per
+    this app's deliberately minimal "one placeholder" philosophy). At
+    each grid point it calls P/Q, normalizes the result to unit length,
+    and draws a short line segment plus a small two-stroke arrowhead
+    (`appendVectorArrow()`, new `.graph-vector` CSS class) — all via
+    plain hand-drawn SVG, no library, consistent with
+    `renderGraph3D()`'s own wireframe-mesh approach. A sample that
+    throws skips just that one arrow (same "a gap instead of something
+    spurious" philosophy the 2D curve's own asymptote handling already
+    documents); a point where the field is exactly `(0,0)` also draws
+    nothing there rather than a NaN-length arrow or a crash. Unlike
+    `renderGraph()`'s own non-uniform per-axis pixel scaling (fine
+    there since x's domain and y's auto-scaled VALUE range are two
+    different quantities), this mode uses ONE shared, uniform scale for
+    both axes — x and y are the same kind of quantity here (two spatial
+    coordinates), and mismatched scaling would visually distort every
+    arrow's direction into an ellipse instead of a circle for a
+    rotational field. The `"y ="`/`"z ="` label span is blanked for
+    this mode (nothing meaningful to show).
+  - Added a `vectorfield(P,Q)` row to the F1 help modal's "Graphs"
+    table, and `"vectorfield"` to `BUILTIN_FUNCTION_NAMES` (the inline
+    code-completion dropdown's candidate list) even though it's not
+    part of `evaluateLatex()`'s own grammar at all — the completion
+    feature serves any field including a graph line's own expression
+    field, the only place this name is ever meaningful.
+  - Live-verified (CDP against a served copy of `src/notebook.html`,
+    headless Chromium, `insertChar()` replay — never `.typedText("=")`
+    directly, never `.keystroke("Enter")`, per this project's own
+    documented MathQuill/CDP gotchas): defined `P(x,y):=-y`,
+    `Q(x,y):=x` (a rotational field) and confirmed `vectorfield(P,Q)`
+    renders 224 arrows (225 grid points minus the one genuine zero at
+    the origin, `P(0,0)=Q(0,0)=0`) — numerically spot-checked 4 grid
+    points' computed unit directions against `(-y,x)/|(-y,x)|` exactly,
+    and visually confirmed via screenshot that the arrows circle
+    cleanly around the origin. Separately defined `R(x,y):=x`,
+    `S(x,y):=y` (a radial field, also zero at the origin) and confirmed
+    `vectorfield(R,S)` correctly omits only that one arrow (672 = 224 ×
+    3 line segments, same count) and visually radiates outward from the
+    origin. Confirmed `vectorfield(Nope,R)` (a too-long name, falls
+    into the "must be a single identifier" branch) and
+    `vectorfield(Z,R)` (a genuinely undefined single-letter name, falls
+    into the "is not a defined function" branch) each surface their own
+    distinct clear error text; confirmed `vectorfield(T,R)` where
+    `T(x):=x` throws the wrong-arity error. Confirmed regression: an
+    ordinary 2D curve (`x^2`) and 3D surface (`x^2+y^2`) on separate
+    graph lines still render exactly as `"2d"`/`"3d"` mode with the
+    correct `"y ="`/`"z ="` label, completely unaffected by this third
+    mode's own detection check running first. `bin/build`/backend
+    untouched — this is a pure `src/notebook.html` addition.

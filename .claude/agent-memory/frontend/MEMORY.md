@@ -8,7 +8,7 @@
 - [Statistics Phase 2](statistics-phase2.md) — postfix `!` precedence level, callStatFnPair/callScalarFn2 two-arg shapes, row/col missing from completion list (found, not fixed)
 - [Common CAS functions Phase 1](common-cas-functions-phase1.md) — floor/ceil/round/mod/gcd/lcm/dot/cross/norm/identity: gcd/lcm collide with MathQuill (\gcd/\operatorname{lcm}), new requireInt/callScalarToMatrixFn, cross() column orientation
 - [CSS width-change verification](feedback_css_width_changes.md) — sweep multiple realistic widths (not one screenshot) whenever a container shrinks; caught table-layout/nowrap overflow bug in F1 dock redesign
-- [Units SI-prefix system](units-si-prefix-system.md) — kN/kPa/MHz/ns/uF/mN/\muF: \mu-space-in-latex() gotcha, longest-match base ordering, kg/cm/mm/km removed as redundant, units excluded from completion list
+- [Units SI-prefix system](units-si-prefix-system.md) — kN/kPa/MHz/ns/uF/mN/\muF, now kΩ/µΩ too: \mu-space-in-latex() gotcha, longest-match base ordering, generic UNIT_LABEL_DISPLAY loop, units excluded from completion list
 - [Engineering-notation quantity format](engineering-notation-quantity-format.md) — formatEngineeringQuantity(), quantity-"=" only, renormalization loop, verified clean both levels
 - [Error result display](error-result-display.md) — appendErrorResult()/appendErrorResultInline(), the 4th has-result widget kind, --error custom property convention, createProgramField edit-cleanup gap found (not fixed)
 - [Multi-line selection + copy](multi-line-selection-copy.md) — Shift+Arrow select/Ctrl+C-to-clipboard: fixed a pre-existing missing-_line bug in buildMatrixContainer/convertToGraph; navigator.clipboard.writeText() HANGS FOREVER in real QtWebEngine app (no permission handler) — backend work needed, flagged not fixed
@@ -19,3 +19,7 @@
 - [Mouse drag line selection](mouse-drag-line-selection.md) — mousedown/mousemove/mouseup trigger reusing existing Shift+Arrow lineSelection state; continuous removeAllRanges() needed, not one-shot
 - [CDP multi-session input gotcha](feedback_cdp_multisession_input.md) — Input.dispatchMouseEvent/dispatchKeyEvent silently no-op on a 2nd WS session to an already-used tab; keep live-verify in one script
 - [Save/load + nav gaps](save-load-and-nav-gaps.md) — collectDocumentForSave()/loadDocumentFromJson() JSON contract, Shift+Home/End jump, Tab/ArrowUp/Down on plain lines; cursorAtFieldRoot()/caretAtVerticalEdge() helpers, dispatchEvent target-override gotcha
+- [Gamma distributions stage 1](gamma-distributions-stage1.md) — gamma/gammapdf/gammacdf/chi2pdf/chi2cdf: Lanczos lnGamma, log-space incomplete gamma, callDistFn/callDistFn2 shapes stage 2 (t/F/Beta) depends on
+- [roots real-roots interval finder](roots-real-roots-interval.md) — roots(expr,x,a,b): sign-change bracketing + bisection; grid-coincidence test-case gotcha (round numbers can land exactly on a sampling grid point)
+- [Text-range selection](text-range-selection.md) — Alt+Shift+Left/Right cross-line textSelection model, atomic-structured-line null-offset sentinel pattern, mergeLineIntoPrevious reuse
+- [Shared CDP port 9333](feedback_shared_cdp_port_9333.md) — this sandbox has a long-lived shared chromium-headless service on 9333; check launch log for bind errors, never Browser.close an unconfirmed endpoint

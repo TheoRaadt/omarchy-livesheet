@@ -78,15 +78,33 @@ private slots:
     // read that exact text back — this is the native half of save/load's
     // full-fidelity round trip (the frontend half, collectDocumentForSave()/
     // loadDocumentFromJson(), lives in notebook.html and isn't covered by
-    // this C++ test suite).
+    // this C++ test suite). saveDocument() returns an empty string on
+    // success (see the next test for the failure case).
     void saveAndLoadDocumentRoundTripsRawJson()
     {
         QTemporaryDir dir;
         const QString path = dir.path() + "/notebook.json";
         Backend backend;
         const QString json = R"([{"type":"math","latex":"a:=2"},{"type":"heading","level":1,"text":"Title"}])";
-        QVERIFY(backend.saveDocument(json, path));
+        QVERIFY(backend.saveDocument(json, path).isEmpty());
         QCOMPARE(backend.loadDocument(path), json);
+    }
+
+    // A save to a path whose directory doesn't exist must come back with a
+    // non-empty message naming the real OS-level reason (via
+    // QFile::errorString()), not just a generic "it failed" — this is the
+    // actual bug this test accompanies: a failed save used to surface no
+    // reason at all (a bare bool), so a real permission/path problem looked
+    // identical to any other failure in the UI.
+    void saveDocumentReturnsOsReasonOnFailure()
+    {
+        QTemporaryDir dir;
+        Backend backend;
+        const QString path = dir.path() + "/does-not-exist/notebook.json";
+        const QString error = backend.saveDocument("[]", path);
+        QVERIFY(!error.isEmpty());
+        QVERIFY(error.contains(path));
+        QVERIFY(error.contains("No such file or directory"));
     }
 
     // A missing/unreadable path should come back as an empty string, not

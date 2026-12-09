@@ -88,6 +88,27 @@
     background: var(--selection-bg, rgba(255, 255, 255, 0.12));
     border-radius: 4px;
   }
+  /* Sub-line text-RANGE selection (Alt+Shift+ArrowLeft/Right) — a
+     separate selection model from .line-selected above (that one is
+     Shift+ArrowUp/Down, always whole-line; see textSelection/
+     renderTextSelection() in the document-level keydown listener for
+     the full model). .text-range-selected-line is the exact same
+     whole-line tint, under its own class so the two independent
+     features never fight over which one owns ".line-selected" when
+     deciding whether to clear it. .text-range-selected-partial instead
+     highlights just the covered SUBSTRING within a partially-covered
+     pending/heading line's own text — an inline <span> actually
+     wrapped around that substring (see markPartialLineSelected()), not
+     a class toggled on the line container, since only part of its
+     content is covered. */
+  .line.text-range-selected-line {
+    background: var(--selection-bg, rgba(255, 255, 255, 0.12));
+    border-radius: 4px;
+  }
+  .text-range-selected-partial {
+    background: var(--selection-bg, rgba(255, 255, 255, 0.12));
+    border-radius: 2px;
+  }
   .line.pending {
     font-size: 1.3em;
   }
@@ -96,17 +117,20 @@
     font-weight: bold;
     text-align: center;
     margin: 0.4em 0 1em;
+    color: #00008b;
   }
   .line.heading-paragraph {
     font-size: 1.25em;
     font-weight: bold;
     margin: 1em 0 0.3em;
+    color: #3b5fc0;
   }
   .line.heading-subparagraph {
     font-size: 1.05em;
     font-style: italic;
     font-weight: bold;
     margin: 0.8em 0 0.2em;
+    color: #7a9ee0;
   }
   .line.math-line {
     font-size: 1.3em;
@@ -382,6 +406,16 @@
     stroke-width: 1;
     stroke-opacity: 0.55;
   }
+  /* A vector field's arrows (see renderVectorField()) — same hand-drawn
+     SVG, no-library convention as the 3D wireframe mesh just above,
+     just drawn as short unit-direction segments with a small arrowhead
+     at each sampled grid point instead of connected mesh lines. */
+  .graph-vector {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-opacity: 0.85;
+  }
   /* A text-field line (Mathcad's text-region convention — see
      convertToText()) is plain prose with any number of live, embedded
      MathQuill fields interspersed in it. Modeled as a flex-wrap row of
@@ -395,11 +429,12 @@
      prose wrap across multiple screen lines the way a paragraph should,
      while still being exactly ONE notebook line/one entry in `lines`. */
   .line.text-line {
-    font-size: 1.3em;
+    font-size: 0.95em;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     line-height: 1.6;
+    color: #000000;
   }
   /* One plain-prose segment — its own small contenteditable region (see
      createTextSegmentEl()), not a MathQuill field. "white-space:
@@ -679,13 +714,13 @@
         <tr><td><code>[</code></td><td>Matrix</td></tr>
         <tr><td><code>@</code></td><td>X-Y graph (auto-detects a 3D surface)</td></tr>
         <tr><td><code>{</code></td><td>Program block</td></tr>
-        <tr><td><code>"</code></td><td>Text field (plain prose, with live embedded math regions)</td></tr>
+        <tr><td><code>"</code> / <code>Ctrl+Shift+4</code></td><td>Text field (plain prose, with live embedded math regions) — the <code>Ctrl+Shift+4</code> form works from anywhere, not just an empty line</td></tr>
       </table>
 
       <h3>Math fields</h3>
       <table>
         <tr><td><code>:</code></td><td>Define a variable (<code>a:2</code> → <code>a:=2</code>) or a function (<code>f(x):x^2</code>)</td></tr>
-        <tr><td><code>name_sub</code></td><td>Compound name via subscript (<code>K_A</code>, <code>F_1</code>) — names are otherwise a single letter; the subscript itself must be a single letter or a plain integer</td></tr>
+        <tr><td><code>name_sub</code></td><td>Compound name via subscript (<code>K_A</code>, <code>F_1</code>, <code>K_rate</code>) — names are otherwise a single letter; the subscript itself must be a single letter, a plain integer, or a plain multi-letter word</td></tr>
         <tr><td><code>;</code></td><td>Range variable in place of a value (<code>i:0;5</code> → <code>i:=0…5</code>; <code>i:0,2;10</code> steps by 2)</td></tr>
         <tr><td><code>$</code> / <code>#</code></td><td>Σ / Π over the next term, using whatever range variable it contains</td></tr>
         <tr><td><code>/</code></td><td>Fraction (Tab/Shift+Tab between numerator and denominator)</td></tr>
@@ -700,7 +735,14 @@
         <tr><td><code>round(x)</code></td><td>Round-half-away-from-zero (symmetric) — <code>round(-2.5)=-3</code>, not JS's native <code>-2</code></td></tr>
         <tr><td><code>mod(a,b)</code></td><td>True mathematical modulo (result's sign matches <code>b</code>) — <code>mod(-7,4)=1</code>, not JS's native <code>-3</code></td></tr>
         <tr><td><code>gcd(a,b)</code> / <code>lcm(a,b)</code></td><td>Any two integers (negative allowed); absolute-value convention — never a negative result</td></tr>
-        <tr><td><code>normpdf(x)</code> / <code>normcdf(x)</code></td><td>Standard normal (mean 0, stdev 1) density / cumulative distribution at <code>x</code></td></tr>
+        <tr><td><code>normpdf(x)</code></td><td>Standard normal (mean 0, stdev 1) density at <code>x</code></td></tr>
+        <tr><td><code>normcdf(x)</code> / <code>normcdf(x,mu,sigma)</code></td><td>Cumulative distribution at <code>x</code> — standard normal, or general normal with mean <code>mu</code> and stdev <code>sigma</code></td></tr>
+        <tr><td><code>gamma(x)</code></td><td>Gamma function Γ(<code>x</code>); <code>x&gt;0</code> only</td></tr>
+        <tr><td><code>gammapdf(x,k,theta)</code> / <code>gammacdf(x,k,theta)</code></td><td>Gamma distribution density / cumulative distribution — shape <code>k</code>, scale <code>theta</code> (not rate)</td></tr>
+        <tr><td><code>chi2pdf(x,k)</code> / <code>chi2cdf(x,k)</code></td><td>Chi-squared distribution density / cumulative distribution with <code>k</code> degrees of freedom</td></tr>
+        <tr><td><code>tpdf(x,nu)</code> / <code>tcdf(x,nu)</code></td><td>Student's t distribution density / cumulative distribution with <code>nu</code> degrees of freedom</td></tr>
+        <tr><td><code>fpdf(x,d1,d2)</code> / <code>fcdf(x,d1,d2)</code></td><td>F distribution density / cumulative distribution with <code>d1</code>, <code>d2</code> degrees of freedom</td></tr>
+        <tr><td><code>betapdf(x,a,b)</code> / <code>betacdf(x,a,b)</code></td><td>Beta distribution density / cumulative distribution with shape parameters <code>a</code>, <code>b</code></td></tr>
         <tr><td><code>Ctrl+&lt;letter&gt;</code> / <code>Ctrl+Shift+&lt;letter&gt;</code></td><td>Greek letter (lower/upper) — see the table below</td></tr>
         <tr><td><code>Enter</code></td><td>New line</td></tr>
         <tr><td><code>Backspace</code></td><td>At the start of an empty line, removes it and returns to the end of the previous one</td></tr>
@@ -722,6 +764,7 @@
         <tr><td><code>2/A</code> / <code>A/B</code></td><td>Unsupported — no single standard meaning (division by a matrix; use <code>A^-1</code> explicitly for a matrix division you have in mind)</td></tr>
         <tr><td><code>det(A)</code>, <code>trace(A)</code>, <code>A^T</code>, <code>A^-1</code></td><td>Determinant, trace, transpose, inverse (square matrices, except transpose); det/trace/inverse reject a matrix with unit-bearing cells</td></tr>
         <tr><td><code>solve(expr,x)</code> / <code>solve(A,b)</code></td><td>Solve one equation for <code>x</code>, or the linear system <code>Ax=b</code></td></tr>
+        <tr><td><code>roots(expr,x,a,b)</code></td><td>Every <em>real</em> root of <code>expr</code> in <code>x</code> within <code>[a,b]</code> (new matrix, one per row); misses a root of even multiplicity (e.g. <code>(x-2)^2</code>) and any complex roots</td></tr>
         <tr><td><code>mean(A) median(A) mode(A) variance(A) stdev(A) sum(A)</code></td><td>Statistics over the flattened matrix (population variance/stdev, divide-by-n; mode ties go to the smallest value; <code>sum</code> of an empty collection is <code>0</code>, unlike the others)</td></tr>
         <tr><td><code>min(A) max(A) range(A)</code></td><td>Extremes and <code>max-min</code> over the flattened matrix</td></tr>
         <tr><td><code>quantile(A,p) percentile(A,p)</code></td><td>Type-7 interpolated quantile (<code>p</code> in <code>[0,1]</code> / <code>[0,100]</code>)</td></tr>
@@ -740,6 +783,7 @@
       <table>
         <tr><td><code>@</code></td><td>Start a graph; type the expression in <code>x</code> (and/or <code>y</code>) after <code>y =</code></td></tr>
         <tr><td><em>(auto)</em></td><td>Using <code>y</code> as a second free variable switches it live to a <code>z =</code> 3D surface</td></tr>
+        <tr><td><code>vectorfield(P,Q)</code></td><td>Vector field plot of two previously-defined functions <code>P(x,y)</code>/<code>Q(x,y)</code> — a grid of unit-length arrows pointing in the field's direction</td></tr>
       </table>
 
       <h3>Calculus</h3>
@@ -781,11 +825,14 @@
 
       <h3>Text fields</h3>
       <table>
-        <tr><td><code>"</code></td><td>Start a text field; type plain prose directly into it</td></tr>
+        <tr><td><code>"</code> / <code>Ctrl+Shift+4</code></td><td>Start a text field; type plain prose directly into it — the <code>Ctrl+Shift+4</code> form works from anywhere, not just an empty line</td></tr>
         <tr><td><code>Ctrl+Shift+M</code></td><td>Insert a live math field at the cursor — supports <code>:=</code>, function definitions, and <code>=</code> just like an ordinary math line</td></tr>
-        <tr><td><code>Tab</code> / <code>Shift+Tab</code> / arrows</td><td>Move between text and math regions; step out to the line before/after at the outer edge</td></tr>
+        <tr><td><code>Shift+Enter</code> (in prose)</td><td>Insert a line break within the current segment, without finishing the text field</td></tr>
+        <tr><td><code>Tab</code> / <code>Shift+Tab</code> (in prose)</td><td>Insert a literal tab/indent at the caret, word-processor style</td></tr>
+        <tr><td><code>Tab</code> / <code>Shift+Tab</code> (in a math region)</td><td>Move to the next/previous region; step out to the line before/after at the outer edge</td></tr>
+        <tr><td>Arrows</td><td>Move between text and math regions, and in/out of the line — unaffected by Tab's prose-indent behavior</td></tr>
         <tr><td><code>Backspace</code></td><td>At a math region's edge, steps into it first — a second Backspace (once it's empty) removes it</td></tr>
-        <tr><td><code>Enter</code></td><td>Finish the text field, start a new line below it</td></tr>
+        <tr><td><code>Enter</code></td><td>Finish the text field, start a new line below it (<code>Shift+Enter</code> inside prose inserts a line break instead, above)</td></tr>
       </table>
 
       <h3>Greek letters — lowercase (<code>Ctrl+&lt;letter&gt;</code>)</h3>
@@ -945,6 +992,21 @@
         <button class="f2-item" data-action="fn" data-name="permute">permute</button>
         <button class="f2-item" data-action="fn" data-name="normpdf">normpdf</button>
         <button class="f2-item" data-action="fn" data-name="normcdf">normcdf</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="gamma">gamma</button>
+        <button class="f2-item" data-action="fn" data-name="gammapdf">gammapdf</button>
+        <button class="f2-item" data-action="fn" data-name="gammacdf">gammacdf</button>
+        <button class="f2-item" data-action="fn" data-name="chi2pdf">chi2pdf</button>
+        <button class="f2-item" data-action="fn" data-name="chi2cdf">chi2cdf</button>
+      </div>
+      <div class="f2-row">
+        <button class="f2-item" data-action="fn" data-name="tpdf">tpdf</button>
+        <button class="f2-item" data-action="fn" data-name="tcdf">tcdf</button>
+        <button class="f2-item" data-action="fn" data-name="fpdf">fpdf</button>
+        <button class="f2-item" data-action="fn" data-name="fcdf">fcdf</button>
+        <button class="f2-item" data-action="fn" data-name="betapdf">betapdf</button>
+        <button class="f2-item" data-action="fn" data-name="betacdf">betacdf</button>
       </div>
 
       <h3>Matrices</h3>
@@ -1153,6 +1215,132 @@
       }
     }
 
+    // Genuine Word-style cross-line sub-line text-RANGE selection
+    // (Alt+Shift+ArrowLeft/Right — design resolved 2026-12-07, see
+    // TODO.md/PROGRESS.md). A SEPARATE selection model from
+    // `lineSelection` above, which stays completely untouched: that one
+    // is always whole-line-granularity (Shift+ArrowUp/Down). This one
+    // additionally tracks a character OFFSET into the anchor/focus
+    // line, for the one case where sub-line granularity is actually
+    // meaningful — a pending/heading line's own plain text.
+    //
+    // `anchorIdx`/`focusIdx` are indices into `lines`, exactly like
+    // `lineSelection`'s. `anchorOffset`/`focusOffset` are each either a
+    // real character offset into that end's own line (only possible
+    // when that line is pending/heading) or `null`, which means "this
+    // end's line is a structured math/matrix/graph/program/text line,
+    // included as one atomic whole" — there is no partial-selection
+    // state for a structured line's own MathQuill tree, per this
+    // feature's spec. All four fields are null when no selection is
+    // active.
+    var textSelection = { anchorIdx: null, focusIdx: null, anchorOffset: null, focusOffset: null };
+
+    function textSelectionActive() {
+      return textSelection.anchorIdx !== null;
+    }
+
+    // The two (inclusive) ends of the current selection, ordered so
+    // `lo` always comes first in document order — `{idx, offset}` for
+    // each, mirroring the anchor/focus fields' own shape. Callers never
+    // need to know which of anchor/focus is actually which end.
+    function textSelectionRange() {
+      var a = { idx: textSelection.anchorIdx, offset: textSelection.anchorOffset };
+      var f = { idx: textSelection.focusIdx, offset: textSelection.focusOffset };
+      var aFirst = a.idx < f.idx || (a.idx === f.idx && (a.offset || 0) <= (f.offset || 0));
+      return aFirst ? { lo: a, hi: f } : { lo: f, hi: a };
+    }
+
+    // Removes a partially-covered pending/heading line's own inline
+    // highlight span (see markPartialLineSelected() below) by resetting
+    // its textContent — setting textContent to its own already-
+    // flattened text is a clean, idempotent way to collapse whatever
+    // child nodes (a plain text node, or text+highlight-span+text) back
+    // down to a single text node, with zero HTML-escaping to worry
+    // about since nothing here ever touches innerHTML.
+    function clearTextSelectionMarking(line) {
+      line.el.classList.remove("text-range-selected-line");
+      if (line.type === "pending" || line.type.indexOf("heading") === 0) {
+        line.el.textContent = line.el.textContent;
+      }
+    }
+
+    // Drops the highlight from every line and clears the selection
+    // state. Safe to call whether or not a selection is actually active
+    // (mirrors clearLineSelection()'s own convention).
+    function clearTextSelection() {
+      if (!textSelectionActive()) return;
+      for (var tci = 0; tci < lines.length; tci++) clearTextSelectionMarking(lines[tci]);
+      textSelection.anchorIdx = null;
+      textSelection.anchorOffset = null;
+      textSelection.focusIdx = null;
+      textSelection.focusOffset = null;
+    }
+
+    // Whole-line highlight — the same visual treatment lineSelection's
+    // own .line-selected gets, under a different class name so the two
+    // independent selection features never fight over the same class.
+    function markWholeLineSelected(line) {
+      line.el.classList.add("text-range-selected-line");
+    }
+
+    // Partial highlight for a pending/heading line: wraps just the
+    // covered SUBSTRING of its own text in a <span>, built via
+    // createTextNode()/textContent rather than innerHTML so arbitrary
+    // typed text (including literal "<"/"&") never needs escaping.
+    function markPartialLineSelected(line, startOffset, endOffset) {
+      var text = line.el.textContent;
+      var before = text.slice(0, startOffset);
+      var covered = text.slice(startOffset, endOffset);
+      var after = text.slice(endOffset);
+      line.el.textContent = "";
+      if (before) line.el.appendChild(document.createTextNode(before));
+      if (covered) {
+        var mark = document.createElement("span");
+        mark.className = "text-range-selected-partial";
+        mark.textContent = covered;
+        line.el.appendChild(mark);
+      }
+      if (after) line.el.appendChild(document.createTextNode(after));
+    }
+
+    // Re-applies the highlight to exactly the currently-selected range —
+    // mirrors renderLineSelection()'s "just resync everything each
+    // time" approach. Any line strictly BETWEEN the two ends is always
+    // fully covered (crossing INTO or THROUGH a line is always a single
+    // atomic step, see textSelectionStepRight/Left() below), regardless
+    // of its own type. An end line is fully covered too, exactly when
+    // its own offset is null (a structured line, or the degenerate
+    // single-line case where somehow both ends map to one); otherwise
+    // it's a pending/heading line and only the covered substring (the
+    // suffix for the lo end, the prefix for the hi end, or the exact
+    // slice between both offsets when lo/hi are the very same line)
+    // gets the partial treatment.
+    function renderTextSelection() {
+      for (var tri = 0; tri < lines.length; tri++) clearTextSelectionMarking(lines[tri]);
+      if (!textSelectionActive()) return;
+      var tr = textSelectionRange();
+      var lo = tr.lo, hi = tr.hi;
+      for (var ti = lo.idx; ti <= hi.idx; ti++) {
+        var tLine = lines[ti];
+        if (ti === lo.idx && ti === hi.idx) {
+          if (lo.offset === null) markWholeLineSelected(tLine);
+          else markPartialLineSelected(tLine, lo.offset, hi.offset);
+          continue;
+        }
+        if (ti === lo.idx) {
+          if (lo.offset === null) markWholeLineSelected(tLine);
+          else markPartialLineSelected(tLine, lo.offset, tLine.el.textContent.length);
+          continue;
+        }
+        if (ti === hi.idx) {
+          if (hi.offset === null) markWholeLineSelected(tLine);
+          else markPartialLineSelected(tLine, 0, hi.offset);
+          continue;
+        }
+        markWholeLineSelected(tLine);
+      }
+    }
+
     // Focuses a plain contenteditable element with the cursor collapsed
     // to its end — the DOM has no built-in "focus and go to the end" op.
     function placeCaretAtEnd(el) {
@@ -1221,25 +1409,243 @@
       return newLine;
     }
 
+    // Mirror of insertLineAfter() above: creates a new empty (pending)
+    // line right BEFORE `line` instead. Only ever called for the one
+    // case insertLineAfter() structurally can't cover — pushing the
+    // document's very first line down to make room for a new blank line
+    // above it (see onEnter()'s own comment below for why that's the
+    // only place this is needed).
+    function insertLineBefore(line) {
+      var newLine = createPendingLine();
+      line.el.before(newLine.el);
+      lines.splice(indexOf(newLine), 1);
+      lines.splice(indexOf(line), 0, newLine);
+      return newLine;
+    }
+
+    // Whether `line`'s own cursor currently sits at the absolute left
+    // edge of its content: for a math/graph field, directly in the
+    // field's own outermost block (mirrors cursorAtFieldRoot() further
+    // below) with nothing to its left — not just at the left edge of
+    // some NESTED sub-block like a fraction's numerator, which doesn't
+    // count; for a plain contenteditable pending/heading line, offset 0
+    // via caretOffsetIn() (defined further below, but hoisted — a
+    // function declaration in the same scope, not a var). Deliberately
+    // returns false (never special-cased) for every other line shape —
+    // matrix, program, text-field — whose own Enter has always
+    // unconditionally finished-and-moved-to-a-new-line-below regardless
+    // of cursor position (see README.md's documented behavior for each);
+    // onEnter() below only needs this to know when it's safe to deviate
+    // from that otherwise-universal rule, so leaving every other shape
+    // reporting false here keeps their already-correct behavior
+    // untouched rather than risking a wrong guess at what "leftmost
+    // position" even means for a multi-field block.
+    function cursorAtLineLeftEdge(line) {
+      if (line.type === "math" || line.type === "graph") {
+        var cursor = line.mathField.__controller.cursor;
+        return cursor.parent === line.mathField.__controller.root && !cursor[-1];
+      }
+      if (line.type === "pending" || line.type.indexOf("heading") === 0) {
+        return caretOffsetIn(line.el) === 0;
+      }
+      return false;
+    }
+
+    // Word-style "split this line in two at the cursor" — used by
+    // onEnter() below only for a pending/heading-N line whose cursor
+    // sits STRICTLY INSIDE its text (not at either absolute edge: those
+    // two reduce to insertLineBefore()/insertLineAfter() with no text to
+    // move, see onEnter()'s own comment). Whatever's before the cursor
+    // stays on THIS line; whatever's after it moves to a brand-new line
+    // inserted right after, of the SAME type (a heading stays the same
+    // heading level — Word's own "splitting a styled paragraph preserves
+    // that style for both halves" convention) — cursor lands at the very
+    // start of that new line's (moved) text, exactly where it logically
+    // still is.
+    //
+    // Deliberately narrow: never re-runs wirePendingInput()'s own
+    // trigger detection (the "#"/"["/"{"/"@"/'"' markers) on either
+    // half. In practice this only matters for the vanishingly rare case
+    // of splitting a PENDING line that currently holds exactly "#"/
+    // "##"/"###" (the only content a pending line can hold for more
+    // than a single keystroke — every other character converts it
+    // immediately, see wirePendingInput()) — typing further on either
+    // half still triggers normally via the next real input event, this
+    // split operation alone just doesn't retrigger it.
+    function splitLineAtCursor(line) {
+      var offset = caretOffsetIn(line.el);
+      var text = line.el.textContent;
+      var before = text.slice(0, offset);
+      var after = text.slice(offset);
+      line.el.textContent = before;
+      var newLine = insertLineAfter(line);
+      if (line.type.indexOf("heading-") === 0) {
+        convertToHeading(newLine, parseInt(line.type.slice(8), 10));
+      }
+      newLine.el.textContent = after;
+      placeCaretAtStart(newLine.el);
+    }
+
     // Enter handler shared by every regular math line (wired up in
-    // convertToMath): always inserts a new line below and moves there,
-    // regardless of where the cursor was.
+    // convertToMath), every plain contenteditable pending/heading line,
+    // and a text-field line's own embedded fields: inserts a new line
+    // and moves there, regardless of where the cursor was — EXCEPT for
+    // two specific cases that mirror how any ordinary text editor
+    // actually treats Enter as "split the line at the cursor," not
+    // "always insert something after it":
+    //
+    // 1. Cursor at the line's absolute LEFT edge (cursorAtLineLeftEdge()
+    //    — math/graph/pending/heading-N only, see its own comment for
+    //    why every other line type never reports true here): inserts a
+    //    new BLANK line BEFORE this one instead, leaving `line` itself
+    //    (and its cursor, since nothing about its own content is
+    //    touched) exactly where it was — now just one index further
+    //    down. This used to be gated on `indexOf(line) === 0` (only the
+    //    document's very first line), reasoning that every OTHER line
+    //    already has an equivalent workaround (move to the END of the
+    //    line just before it and press Enter there). That's true as a
+    //    WORKAROUND, but it meant the DIRECT action — pressing Enter at
+    //    a non-first line's own absolute start — fell through to case 2
+    //    below with an empty "before" half, which inserted the blank
+    //    line AFTER the original text instead of before it and moved
+    //    the cursor into that trailing blank rather than leaving it with
+    //    the original text (confirmed live 2026-12-07: a 2-line document
+    //    "Hello"/"World", Enter at the very start of "World", produced
+    //    ["Hello","World",""] with focus in the new trailing blank,
+    //    instead of Word's ["Hello","","World"] with focus still at the
+    //    start of "World"). The trigger condition is really just "cursor
+    //    at offset 0," independent of which index the line happens to
+    //    be at — insertLineBefore() itself never assumed index 0 either
+    //    — so this is a straightforward generalization of the same
+    //    already-shipped mechanism, not a new design.
+    // 2. Pending/heading-N line, cursor strictly BETWEEN the two edges:
+    //    a genuine Word-style split via splitLineAtCursor() above — the
+    //    "likely new gap" this project's own notes flagged: the OLD
+    //    unconditional fallback below just inserted a blank line after
+    //    and silently discarded whatever text followed the cursor.
+    //    Deliberately NOT extended to math/graph/matrix/program lines —
+    //    each of those lines is one discrete, self-contained
+    //    equation/structure, not a run of flowing prose, so "splitting"
+    //    one into two separate LaTeX trees at an arbitrary cursor
+    //    position has no single well-defined meaning the way splitting
+    //    a sentence does; their own Enter stays the unconditional
+    //    "insert after" behavior exactly as before (matches README's
+    //    already-documented, unconditional-regardless-of-cursor Enter
+    //    for matrices/program blocks).
+    //
+    // Every other line/position combination (including a pending/
+    // heading line's own absolute RIGHT edge) falls through to the
+    // unconditional "insert after" behavior exactly as before — that
+    // case already matches Word (blank line after, cursor moves there).
     function onEnter(line) {
+      if (cursorAtLineLeftEdge(line)) {
+        var beforeLine = insertLineBefore(line);
+        // Word's own convention: splitting a styled paragraph with
+        // nothing before the cursor keeps BOTH halves in that style
+        // (unlike splitting at the very END — see the plain "insert
+        // after" fallback below, which deliberately does NOT do this;
+        // a heading's "style for the next paragraph" is Normal/body
+        // text there, matching Word's real default heading styles,
+        // which is exactly what already happens for free since that
+        // path always creates a plain "pending" line). insertLineBefore()
+        // itself always creates a plain pending line (shared with other
+        // callers — matrix/text-line "step out forward" — that
+        // genuinely want a neutral pending line, never a styled one),
+        // so this converts the blank line it just made, in place, to
+        // match `line`'s own heading level. Math/graph lines at their
+        // own left edge deliberately stay plain pending here too: a
+        // blank math field and a blank pending line are behaviorally
+        // identical on the very next keystroke (both route through the
+        // same insertChar() replay the moment anything is typed), so
+        // there's no visible style loss the way there is for a heading.
+        if (line.type.indexOf("heading-") === 0) {
+          // convertToHeading() focuses ITS OWN line (beforeLine) as a
+          // side effect (placeCaretAtEnd) — steal focus back to `line`
+          // right after, at offset 0 (cursorAtLineLeftEdge() already
+          // guarantees that's exactly where it was).
+          convertToHeading(beforeLine, parseInt(line.type.slice(8), 10));
+          placeCaretAtStart(line.el);
+        }
+        return;
+      }
+      if (line.type === "pending" || line.type.indexOf("heading") === 0) {
+        var off = caretOffsetIn(line.el);
+        if (off !== null && off < line.el.textContent.length) {
+          splitLineAtCursor(line);
+          return;
+        }
+      }
       focusLine(insertLineAfter(line));
     }
 
-    // Backspace handler shared by every regular math line. MathQuill only
-    // calls this once a field is already empty and there's nothing left
-    // to delete within it (dir is which way the deletion was headed), so
-    // by this point it just means "remove this now-empty line and land
-    // at the end of whatever's above it."
+    // Generic "has nothing been typed here" check across every line
+    // type — used by the Backspace/Delete boundary-crossing fixes below
+    // to decide whether removing an adjacent line is safe (nothing to
+    // lose) when a real content MERGE isn't well-defined for that type.
+    // Mirrors each type's own existing definition of "empty": pending/
+    // heading-N use plain textContent, math/graph use the field's own
+    // latex(), matrix mirrors its own 1x1-empty-cell revert condition
+    // (see matrixDeleteOutOf()), text mirrors isTextLineEmpty() (defined
+    // further below — fine despite the textual order, a hoisted function
+    // declaration like several others this file already relies on this
+    // way). A program line is deliberately never reported empty here: a
+    // program always reverts to plain "pending" the instant it's
+    // actually emptied out (see deleteStatementAndFocusPrev()'s own
+    // revertProgramToPending() call), so a program line that still
+    // exists as type "program" always has real content by construction.
+    function isLineEmpty(line) {
+      if (line.type === "pending" || line.type.indexOf("heading") === 0) return line.el.textContent === "";
+      if (line.type === "math" || line.type === "graph") return line.mathField.latex() === "";
+      if (line.type === "matrix") return line.rows.length === 1 && line.rows[0].length === 1 && line.rows[0][0].latex() === "";
+      if (line.type === "text") return isTextLineEmpty(line);
+      return false;
+    }
+
+    // Backspace/Delete handler shared by every regular math/graph line.
+    // `dir` is which way the deletion was headed (MQ.L = Backspace,
+    // MQ.R = Delete) and MathQuill calls this whenever the cursor sits
+    // at that edge of the field's own ROOT block with nothing
+    // immediately adjacent in that direction — NOT only once the field
+    // is totally empty, despite this function's own former comment
+    // claiming that: confirmed live 2026-12-07 that pressing Home then
+    // Backspace on an ORDINARY, non-empty math line (e.g. "99", cursor
+    // moved to the absolute left edge) unconditionally deleted the
+    // WHOLE LINE, discarding its content, because the old code below
+    // had no emptiness check at all and assumed deleteOutOf firing
+    // already implied "there's nothing here to lose." The explicit
+    // `line.mathField.latex() !== ""` guards below are what was missing
+    // — this is a straight correctness fix (silent data loss), not a
+    // behavior change for the already-correct, actually-empty case.
+    //
+    // Word's own Backspace-at-paragraph-start/Delete-at-paragraph-end
+    // MERGE the two paragraphs' text together — not well-defined here,
+    // since each math/graph line is one discrete, self-contained
+    // equation, not a run of prose two of which can be concatenated
+    // into one meaningful LaTeX tree (same reasoning onEnter() above
+    // already applies to NOT splitting a math line's own expression).
+    // So the only safe, well-defined thing to do at a non-empty line's
+    // boundary is a no-op (matching the equivalent, already-existing
+    // pending/heading convention at this same position — see
+    // wireLineKeydown()) — EXCEPT the one genuinely safe degenerate
+    // case: the line being backed/deleted INTO is completely untouched,
+    // so removing it loses nothing.
     function onDeleteOutOf(line, dir) {
-      if (dir !== MQ.L) return;
       var i = indexOf(line);
-      if (i <= 0) return;
-      var prev = lines[i - 1];
-      removeLine(line);
-      focusLine(prev, true);
+      if (dir === MQ.L) {
+        if (line.mathField.latex() !== "") return;
+        if (i <= 0) return;
+        removeLine(line);
+        focusLine(lines[i - 1], true);
+        return;
+      }
+      // dir === MQ.R (Delete, cursor at the field's absolute right edge):
+      // the forward-direction mirror of the above. Only acts when the
+      // NEXT line exists and is itself completely empty (isLineEmpty())
+      // — a non-empty next line is left alone, a deliberate no-op (same
+      // accepted-non-goal reasoning as the backward case just above).
+      if (i >= lines.length - 1) return;
+      var next = lines[i + 1];
+      if (isLineEmpty(next)) removeLine(next);
     }
 
     // Left/Right-arrow handler shared by every regular math line: once a
@@ -1894,23 +2300,308 @@
       return sign * y;
     }
     // normpdf(x) / normcdf(x) — TODO.md's "standard normal distribution"
-    // item, STANDARD normal only (mean 0, stdev 1); a general
-    // normcdf(x, mu, sigma) with distribution parameters is explicitly
-    // out of scope for this phase (see TODO.md's own phasing). normpdf is
-    // the exact closed form (1/sqrt(2*pi))*e^(-x^2/2) — no approximation
+    // item. normpdf stays STANDARD normal only (mean 0, stdev 1); normcdf
+    // additionally takes an optional (mu, sigma) pair for a general
+    // normal distribution — see callNormCdfFn() near parseAtom's own
+    // dispatch below, which computes the general form as
+    // normalCdfOf((x - mu) / sigma). This function itself (the
+    // standard-normal Phi(x)) is unchanged either way. normpdf is the
+    // exact closed form (1/sqrt(2*pi))*e^(-x^2/2) — no approximation
     // needed. normcdf is Phi(x) = (1/2)*(1+erf(x/sqrt(2))), via
     // erfApprox() above since erf itself has no exact closed form. Both
-    // are plain scalar functions, called directly as callBuiltin()'s
-    // `fn` argument (same shape as floor/ceil above) so they broadcast
-    // over a range variable via broadcastUnary() the same way every
-    // other transcendental builtin here does — see parseAtom's own
-    // dispatch just below for why this is callBuiltin(), not
-    // callStatFn(): each takes one scalar x, not a collection to reduce.
+    // are plain scalar functions; normpdf is called directly as
+    // callBuiltin()'s `fn` argument (same shape as floor/ceil above) so
+    // it broadcasts over a range variable via broadcastUnary() the same
+    // way every other transcendental builtin here does — see parseAtom's
+    // own dispatch just below for why this is callBuiltin(), not
+    // callStatFn(): it takes one scalar x, not a collection to reduce.
     function normalPdfOf(x) {
       return Math.exp(-(x * x) / 2) / Math.sqrt(2 * Math.PI);
     }
     function normalCdfOf(x) {
       return 0.5 * (1 + erfApprox(x / Math.SQRT2));
+    }
+
+    // gamma(x) / gammapdf(x,k,theta) / gammacdf(x,k,theta) / chi2pdf(x,k) /
+    // chi2cdf(x,k) — TODO.md's "continuous probability distributions
+    // needing the real Gamma function" item, stage 1 of 2 (Student's t /
+    // F / Beta, which need the harder incomplete BETA function, are a
+    // later stage). gamma(x) is the real Gamma function Γ(x), x > 0 only
+    // (no negative/reflection-formula support — deliberately out of
+    // scope, consistent with this file's lean-notebook scoping
+    // elsewhere). gammapdf/gammacdf are the Gamma distribution with shape
+    // k and SCALE theta (not rate); chi2pdf/chi2cdf are the chi-squared
+    // distribution with k degrees of freedom, which is exactly the
+    // k=df/2, theta=2 special case of the Gamma distribution.
+    //
+    // lnGamma(x) (natural log of Γ(x), x > 0 only, NOT exposed as a
+    // builtin) is the shared primitive every one of the five uses, via
+    // the Lanczos approximation (Cornelius Lanczos, 1964, SIAM J. Numer.
+    // Anal.) — written fresh from the mathematical description on the
+    // "Lanczos approximation" Wikipedia article (the standard g=7, N=9
+    // coefficient set and formula shape), not copied from any existing
+    // JS Gamma-function package or Numerical Recipes source — see
+    // CLAUDE.md's "Intellectual property" section, same discipline
+    // erfApprox() above already follows for A&S 7.1.26. Working in LOG
+    // space (rather than a plain Gamma(x) as the primary primitive)
+    // matters because Gamma(x) itself overflows a double around x > 171
+    // (Gamma(172) is already Infinity), but gammapdf/chi2pdf's own
+    // formulas are ratios/products of Gamma terms that stay finite for
+    // much larger realistic parameters (e.g. chi2pdf(x, 300) needs
+    // Gamma(150), which already overflows directly, while the final PDF
+    // value itself is a small finite number) — so every PDF/CDF formula
+    // below computes each term's logarithm and sums/subtracts in log
+    // space, exponentiating only once at the very end. gamma(x) itself
+    // is simply exp(lnGamma(x)) and is allowed to overflow for very
+    // large x, same as this file's other transcendental builtins already
+    // can for extreme inputs.
+    var LANCZOS_G = 7;
+    var LANCZOS_COEFFS = [
+      0.99999999999980993,
+      676.5203681218851,
+      -1259.1392167224028,
+      771.32342877765313,
+      -176.61502916214059,
+      12.507343278686905,
+      -0.13857109526572012,
+      9.9843695780195716e-6,
+      1.5056327351493116e-7
+    ];
+    function lnGammaOf(x) {
+      var z = x - 1;
+      var a = LANCZOS_COEFFS[0];
+      for (var i = 1; i <= LANCZOS_G + 1; i++) a += LANCZOS_COEFFS[i] / (z + i);
+      var t = z + LANCZOS_G + 0.5;
+      return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(a);
+    }
+    function gammaOf(x) {
+      if (x <= 0) throw new Error("gamma: x must be positive");
+      return Math.exp(lnGammaOf(x));
+    }
+    // Regularized lower incomplete gamma function P(s,x) (domain s > 0,
+    // x >= 0 — callers below only ever invoke this for x > 0, since
+    // every gammacdf/chi2cdf dispatch already returns 0 directly for
+    // x <= 0 without reaching here), NOT exposed as a builtin — needed
+    // by gammacdf/chi2cdf. Standard split-by-regime algorithm (series
+    // for x < s+1, continued fraction for x >= s+1), itself a
+    // long-published public-domain numerical-analysis technique
+    // documented going back to Abramowitz & Stegun §6.5.29-6.5.32 —
+    // implemented fresh from that kind of public mathematical
+    // description, same IP discipline as lnGammaOf() above, not copied
+    // from any specific library's source.
+    //
+    // Series branch: P(s,x) = (x^s * e^-x / Γ(s)) * Σ_{n=0}^∞
+    // x^n / (s*(s+1)*...*(s+n)). The x^s*e^-x/Γ(s) prefactor is computed
+    // in log space (via lnGammaOf); the sum's own terms don't need log
+    // space, just an iteratively-updated ratio, accumulated until a term
+    // is negligible relative to the running sum (below 1e-15) or a 200-
+    // iteration cap is hit — hitting the cap without converging is a
+    // real bug, not a case to silently truncate, so it throws.
+    function incompleteGammaPSeries(s, x) {
+      var term = 1 / s;
+      var sum = term;
+      var converged = false;
+      for (var n = 1; n <= 200; n++) {
+        term *= x / (s + n);
+        sum += term;
+        if (Math.abs(term) < Math.abs(sum) * 1e-15) { converged = true; break; }
+      }
+      if (!converged) throw new Error("gammacdf: incomplete gamma series failed to converge");
+      var logPrefactor = s * Math.log(x) - x - lnGammaOf(s);
+      return Math.exp(logPrefactor) * sum;
+    }
+    // Continued-fraction branch: computes the complementary Q(s,x) =
+    // 1-P(s,x) via its standard continued-fraction representation (A&S
+    // 6.5.31), evaluated with modified Lentz's algorithm (W.J. Lentz,
+    // "Generating Bessel functions in Mie scattering calculations using
+    // continued fractions", Applied Optics, 1976 — a real published
+    // numerical method, not proprietary to any specific textbook's
+    // source code). The caller then returns P = 1-Q.
+    function incompleteGammaQ(s, x) {
+      var TINY = 1e-300, EPS = 1e-15, maxIter = 200;
+      var b0 = x + 1 - s;
+      if (b0 === 0) b0 = TINY;
+      var C = b0, D = 0, f = b0;
+      var converged = false;
+      for (var j = 1; j <= maxIter; j++) {
+        var aj = -j * (j - s);
+        var bj = x + 2 * j + 1 - s;
+        D = bj + aj * D;
+        if (D === 0) D = TINY;
+        C = bj + aj / C;
+        if (C === 0) C = TINY;
+        D = 1 / D;
+        var delta = C * D;
+        f *= delta;
+        if (Math.abs(delta - 1) < EPS) { converged = true; break; }
+      }
+      if (!converged) throw new Error("gammacdf: incomplete gamma continued fraction failed to converge");
+      var logPrefactor = s * Math.log(x) - x - lnGammaOf(s);
+      return Math.exp(logPrefactor) / f;
+    }
+    function regularizedLowerIncompleteGamma(s, x) {
+      if (x < s + 1) return incompleteGammaPSeries(s, x);
+      return 1 - incompleteGammaQ(s, x);
+    }
+    function gammaPdfOf(x, k, theta) {
+      if (k <= 0) throw new Error("gammapdf: k must be positive");
+      if (theta <= 0) throw new Error("gammapdf: theta must be positive");
+      if (x <= 0) return 0;
+      var logf = (k - 1) * Math.log(x) - x / theta - k * Math.log(theta) - lnGammaOf(k);
+      return Math.exp(logf);
+    }
+    function gammaCdfOf(x, k, theta) {
+      if (k <= 0) throw new Error("gammacdf: k must be positive");
+      if (theta <= 0) throw new Error("gammacdf: theta must be positive");
+      if (x <= 0) return 0;
+      return regularizedLowerIncompleteGamma(k, x / theta);
+    }
+    function chi2PdfOf(x, k) {
+      if (k <= 0) throw new Error("chi2pdf: k must be positive");
+      if (x <= 0) return 0;
+      var halfK = k / 2;
+      var logf = (halfK - 1) * Math.log(x) - x / 2 - halfK * Math.log(2) - lnGammaOf(halfK);
+      return Math.exp(logf);
+    }
+    function chi2CdfOf(x, k) {
+      if (k <= 0) throw new Error("chi2cdf: k must be positive");
+      if (x <= 0) return 0;
+      return regularizedLowerIncompleteGamma(k / 2, x / 2);
+    }
+
+    // tpdf(x,nu)/tcdf(x,nu), fpdf(x,d1,d2)/fcdf(x,d1,d2),
+    // betapdf(x,a,b)/betacdf(x,a,b) — TODO.md's "continuous probability
+    // distributions needing the real Gamma function" item, stage 2 of 2
+    // (final stage; stage 1 above shipped gamma/gammapdf/gammacdf/
+    // chi2pdf/chi2cdf). These three distributions need the regularized
+    // incomplete BETA function (not just the incomplete gamma function
+    // stage 1 needed), via the ordinary (non-regularized) Beta function
+    // Beta(a,b) = Γ(a)Γ(b)/Γ(a+b) — an internal helper only, never
+    // exposed as a builtin (only gamma(x) itself is, per stage 1).
+    // lnBetaOf computes its log directly from lnGammaOf, same log-space
+    // discipline as every PDF/CDF above.
+    function lnBetaOf(a, b) {
+      return lnGammaOf(a) + lnGammaOf(b) - lnGammaOf(a + b);
+    }
+    // Regularized incomplete beta function I_x(a,b), domain 0<=x<=1,
+    // a>0, b>0 — NOT exposed as a builtin, needed by tcdf/fcdf/betacdf.
+    // Standard algorithm (a long-published, public-domain numerical-
+    // analysis technique — the continued-fraction representation for
+    // the incomplete beta function documented in Abramowitz & Stegun
+    // §26.5.8, evaluated via modified Lentz's algorithm, the same
+    // method incompleteGammaQ() above already uses for a different
+    // continued fraction): written fresh from that public mathematical
+    // description, same IP discipline as lnGammaOf()/incompleteGammaQ()
+    // above, not copied from any existing library's source code.
+    //
+    // A&S 26.5.8's continued fraction is for the term
+    // 1/(1 + d_1/(1 + d_2/(1 + d_3/...))), where every d_j (j=1,2,3,...)
+    // happens to share the same denominator (a+j-1)*(a+j), with the
+    // numerator alternating by parity: for even j=2m, d_j =
+    // m*(b-m)*x/denom; for odd j=2m+1, d_j = -(a+m)*(a+b+m)*x/denom.
+    // incompleteBetaCoeff(j,...) below computes exactly that d_j.
+    // Evaluated as a generalized continued fraction b0 + a1/(b1 +
+    // a2/(b2+...)) with b0=1 and every b_j=1 (j>=1), a_j=d_j — the same
+    // modified-Lentz bookkeeping (running C/D/convergent-product,
+    // replacing a zero C/D with a tiny epsilon, converging when a step's
+    // ratio is within 1e-15 of 1, or throwing past a 200-iteration cap)
+    // incompleteGammaQ() already uses for its own, differently-shaped
+    // continued fraction.
+    function incompleteBetaCoeff(j, x, a, b) {
+      var denom = (a + j - 1) * (a + j);
+      if (j % 2 === 0) {
+        var m = j / 2;
+        return m * (b - m) * x / denom;
+      }
+      var m2 = (j - 1) / 2;
+      return -(a + m2) * (a + b + m2) * x / denom;
+    }
+    function incompleteBetaContinuedFraction(x, a, b) {
+      var TINY = 1e-300, EPS = 1e-15, maxIter = 200;
+      var f = 1; // b0 = 1
+      if (Math.abs(f) < TINY) f = TINY;
+      var C = f, D = 0;
+      var converged = false;
+      for (var j = 1; j <= maxIter; j++) {
+        var aj = incompleteBetaCoeff(j, x, a, b);
+        D = 1 + aj * D;
+        if (Math.abs(D) < TINY) D = TINY;
+        D = 1 / D;
+        C = 1 + aj / C;
+        if (Math.abs(C) < TINY) C = TINY;
+        var delta = C * D;
+        f *= delta;
+        if (Math.abs(delta - 1) < EPS) { converged = true; break; }
+      }
+      if (!converged) throw new Error("incomplete beta: continued fraction failed to converge");
+      return 1 / f; // the CF's own value is the reciprocal of the convergent above
+    }
+    function incompleteBetaRegularized(x, a, b) {
+      if (x === 0) return 0;
+      if (x === 1) return 1;
+      // Symmetry I_x(a,b) = 1 - I_{1-x}(b,a) — pick whichever side the
+      // continued fraction converges quickly on.
+      var useDirect = x < (a + 1) / (a + b + 2);
+      var xx = useDirect ? x : 1 - x;
+      var aa = useDirect ? a : b;
+      var bb = useDirect ? b : a;
+      var logPrefactor = aa * Math.log(xx) + bb * Math.log(1 - xx) - lnBetaOf(aa, bb) - Math.log(aa);
+      var value = Math.exp(logPrefactor) * incompleteBetaContinuedFraction(xx, aa, bb);
+      return useDirect ? value : 1 - value;
+    }
+    // tpdf/tcdf — Student's t distribution, nu degrees of freedom. x is
+    // any real (unbounded support, unlike every other distribution in
+    // this file) — deliberately NOT special-cased for x<=0. tcdf uses
+    // the standard identity relating the t CDF to the regularized
+    // incomplete beta function above.
+    function tPdfOf(x, nu) {
+      if (nu <= 0) throw new Error("tpdf: nu must be positive");
+      var logf = lnGammaOf((nu + 1) / 2) - lnGammaOf(nu / 2) - 0.5 * Math.log(nu * Math.PI) - ((nu + 1) / 2) * Math.log(1 + x * x / nu);
+      return Math.exp(logf);
+    }
+    function tCdfOf(x, nu) {
+      if (nu <= 0) throw new Error("tcdf: nu must be positive");
+      var z = nu / (nu + x * x);
+      var ib = incompleteBetaRegularized(z, nu / 2, 0.5);
+      return x >= 0 ? 1 - 0.5 * ib : 0.5 * ib;
+    }
+    // fpdf/fcdf — F distribution, degrees of freedom d1, d2. Bounded-
+    // below support: x<=0 returns 0 (same convention as gammapdf/
+    // chi2pdf above), not an error.
+    function fPdfOf(x, d1, d2) {
+      if (d1 <= 0) throw new Error("fpdf: d1 must be positive");
+      if (d2 <= 0) throw new Error("fpdf: d2 must be positive");
+      if (x <= 0) return 0;
+      var logf = 0.5 * (d1 * Math.log(d1 * x) + d2 * Math.log(d2) - (d1 + d2) * Math.log(d1 * x + d2)) - Math.log(x) - lnBetaOf(d1 / 2, d2 / 2);
+      return Math.exp(logf);
+    }
+    function fCdfOf(x, d1, d2) {
+      if (d1 <= 0) throw new Error("fcdf: d1 must be positive");
+      if (d2 <= 0) throw new Error("fcdf: d2 must be positive");
+      if (x <= 0) return 0;
+      return incompleteBetaRegularized(d1 * x / (d1 * x + d2), d1 / 2, d2 / 2);
+    }
+    // betapdf/betacdf — Beta distribution, shape parameters a, b.
+    // Bounded support [0,1]: betapdf returns 0 outside it; betacdf
+    // clamps to 0/1 outside it (a CDF is legitimately flat there, not
+    // an error). betapdf guards the a===1/b===1 edge case directly: an
+    // exponent of exactly 0 must contribute 0 to the log-sum regardless
+    // of Math.log(x)/Math.log(1-x) (which can be -Infinity at x=0/x=1),
+    // since 0*(-Infinity) is NaN in JS but the true term is 0^0=1.
+    function betaPdfOf(x, a, b) {
+      if (a <= 0) throw new Error("betapdf: a must be positive");
+      if (b <= 0) throw new Error("betapdf: b must be positive");
+      if (x < 0 || x > 1) return 0;
+      var term1 = (a === 1) ? 0 : (a - 1) * Math.log(x);
+      var term2 = (b === 1) ? 0 : (b - 1) * Math.log(1 - x);
+      return Math.exp(term1 + term2 - lnBetaOf(a, b));
+    }
+    function betaCdfOf(x, a, b) {
+      if (a <= 0) throw new Error("betacdf: a must be positive");
+      if (b <= 0) throw new Error("betacdf: b must be positive");
+      if (x < 0) return 0;
+      if (x > 1) return 1;
+      return incompleteBetaRegularized(x, a, b);
     }
 
     // Ctrl+<letter> (lowercase) / Ctrl+Shift+<letter> (uppercase) insert a
@@ -2006,15 +2697,26 @@
     // just below in parseAtom, stays exactly as broad as it's always
     // been — arbitrary expressions, comma pairs included): only ONE
     // matchIdentifierAt() token (a single Latin letter or one Greek
-    // command — "K_A", "K_\beta") or a plain non-negative integer
-    // literal ("F_1", "F_12") counts. A nested subscript ("K_{A_1}"), a
-    // multi-letter word ("K_max" — which MathQuill itself actually
-    // auto-recognizes as "K_{\max}", the native max-function command,
-    // confirmed in the same harness), or anything else simply doesn't
-    // match this grammar at all — returns null exactly as if there were
-    // no subscript there, leaving the caller to fall through to whatever
-    // already happens today (parseAtom's existing M_{i,j}/M_i indexing
-    // error for an unregistered name, unchanged).
+    // command — "K_A", "K_\beta"), a plain non-negative integer literal
+    // ("F_1", "F_12"), or — widened 2026-12-09 at the user's explicit
+    // request/sign-off, see PROGRESS.md — a plain multi-letter WORD of
+    // Latin letters only ("K_rate", "F_total", "K_max") counts. This
+    // widening is deliberately scoped to AFTER a literal "_" only: a
+    // bare, unprefixed run of letters ("xy") still always means implicit
+    // multiplication everywhere else in this grammar (x times y,
+    // mirroring Mathcad's own convention) — nothing about this changes
+    // that, since matchIdentifierAt() itself (what a bare run of letters
+    // actually matches against) is untouched. A nested subscript
+    // ("K_{A_1}"), or a multi-letter word that MathQuill itself auto-
+    // recognizes as one of its own operator-name commands ("K_max" is
+    // actually "K_{\max}" once typed, confirmed in a throwaway harness —
+    // the literal text "max" never reaches here, "\max" does, which the
+    // new /^[a-zA-Z]+$/ check correctly rejects since it contains a
+    // backslash) still simply doesn't match this grammar — returns null
+    // exactly as if there were no subscript there, leaving the caller to
+    // fall through to whatever already happens today (parseAtom's
+    // existing M_{i,j}/M_i indexing error for an unregistered name,
+    // unchanged).
     function matchCompoundSubscriptAt(str, pos) {
       if (str[pos] !== "_") return null;
       var i = pos + 1, raw, end;
@@ -2036,6 +2738,7 @@
       var idTok = matchIdentifierAt(raw, 0);
       if (idTok !== null && idTok.length === raw.length) return { text: raw, end: end };
       if (/^[0-9]+$/.test(raw)) return { text: raw, end: end };
+      if (/^[a-zA-Z]+$/.test(raw)) return { text: raw, end: end };
       return null;
     }
 
@@ -2211,15 +2914,23 @@
     // the LaTeX spec). d/da/h/p/f/T-as-prefix and every other real SI
     // prefix are deliberately NOT included here — not scoped, not
     // silently assumed in.
+    // `display` is the prefix's own correct plain-text display character
+    // for the unit-label span (never MathQuill — see UNIT_LABEL_DISPLAY's
+    // own comment below) — identical to `token` for every prefix except
+    // "\\mu", whose real display glyph is "µ" (U+00B5), not the literal
+    // 3-character command-token text. Added specifically so the
+    // UNIT_LABEL_DISPLAY-building loop below can stay fully generic
+    // across every prefix, Ω included, instead of hand-special-casing
+    // "\\mu" there the way the original (pre-Ω) version of that loop did.
     var UNIT_PREFIXES = [
-      { token: "n", factor: 1e-9 },
-      { token: "\\mu", factor: 1e-6 },
-      { token: "u", factor: 1e-6 },
-      { token: "m", factor: 1e-3 },
-      { token: "c", factor: 1e-2 },
-      { token: "k", factor: 1e3 },
-      { token: "M", factor: 1e6 },
-      { token: "G", factor: 1e9 }
+      { token: "n", factor: 1e-9, display: "n" },
+      { token: "\\mu", factor: 1e-6, display: "µ" },
+      { token: "u", factor: 1e-6, display: "u" },
+      { token: "m", factor: 1e-3, display: "m" },
+      { token: "c", factor: 1e-2, display: "c" },
+      { token: "k", factor: 1e3, display: "k" },
+      { token: "M", factor: 1e6, display: "M" },
+      { token: "G", factor: 1e9, display: "G" }
     ];
     // Finds the first entry of `list` (walked in the ORDER GIVEN, never
     // re-sorted here) whose `symbol` literally starts `src` at `pos` —
@@ -2235,12 +2946,26 @@
       return null;
     }
     // The bases a prefix is allowed to compose with: every UNIT_TABLE
-    // entry EXCEPT "\Omega" — Ω is a Greek-command token, not a plain
-    // ASCII letter, and prefixing it would need different matching than
-    // every other base here (e.g. "\mu\Omega" for microohm); deliberately
-    // deferred, out of scope for this feature (see TODO.md), not
-    // silently handled just because the generic string-matching below
-    // would otherwise compose it for free.
+    // entry, "\Omega" included — Ω is a Greek-command-token symbol
+    // rather than a plain ASCII one, but the composition mechanism below
+    // (findUnitAt()'s plain src.startsWith() literal-substring match) is
+    // not itself ASCII-specific; a longer literal string composes
+    // exactly the same way a shorter one does. Confirmed empirically
+    // (throwaway MathField, jquery+mathquill.min.js harness) that typing
+    // a prefix immediately followed by a typed/inserted \Omega produces
+    // the plain concatenated literal string every time, with NO space
+    // MathQuill inserts anywhere — not just for an ASCII-letter prefix
+    // ("k" then Ctrl+Shift+O -> "k\Omega"), but also for "\mu" itself
+    // ("\mu" then Ctrl+Shift+O -> "\mu\Omega", two adjacent command
+    // tokens with nothing between them). This differs from the already-
+    // documented "\mu" + a plain letter case ("\mu" then "F" -> "\mu F",
+    // WITH a space) — MathQuill's letter-command disambiguation rule
+    // only inserts that space when a command token is immediately
+    // followed by a literal letter that could extend the command's own
+    // name; a following backslash-led command token is never ambiguous
+    // that way, so no space is ever inserted there. Ω was previously
+    // excluded here out of caution alone (see git history), not because
+    // of any proven blocker.
     //
     // Sorted LONGEST SYMBOL FIRST — NOT the table's own order. Confirmed
     // necessary (not just defensive) by the feature's own required
@@ -2251,10 +2976,10 @@
     // Same hazard as "Wb" vs "W", "mol"/"mi"/"gal" vs "m"/"g" — all
     // already-coexisting pairs in the base table, just never exercised
     // until a prefix could land a letter immediately in front of one of
-    // them.
-    var PREFIXABLE_UNITS = UNIT_TABLE.filter(function (u) {
-      return u.symbol !== "\\Omega";
-    }).slice().sort(function (a, b) { return b.symbol.length - a.symbol.length; });
+    // them. "\Omega" itself (7 characters) sorts to the very front and
+    // shares no prefix relationship with any other base symbol here, so
+    // it introduces no new ordering hazard of its own.
+    var PREFIXABLE_UNITS = UNIT_TABLE.slice().sort(function (a, b) { return b.symbol.length - a.symbol.length; });
     // Every valid prefix+base composition needs its own UNIT_SEED_VALUES
     // entry too, not just the handful that happened to be hand-written
     // table rows before this feature — buildQuantityResultEl() looks up
@@ -2268,15 +2993,24 @@
         UNIT_SEED_VALUES[p.token + u.symbol] = u.seed * p.factor;
       });
     });
-    // Same reasoning as "\Omega"'s own UNIT_LABEL_DISPLAY entry above,
-    // just for the "\mu" prefix spelling specifically: it's a LaTeX
-    // command token at the FRONT of a composed symbol (e.g. "\muF"), so
-    // the plain-text unit-label span needs the real micro sign (µ,
-    // U+00B5) in its place. Every other prefix spelling (n/u/m/c/k/M/G)
-    // is already its own correct literal display text, so only the
-    // "\mu"-prefixed compounds need an entry here.
-    PREFIXABLE_UNITS.forEach(function (u) {
-      UNIT_LABEL_DISPLAY["\\mu" + u.symbol] = "µ" + u.symbol;
+    // Builds a display-text entry for EVERY prefix+base composition,
+    // generically — not just the "\mu"-prefixed ones a prior version of
+    // this loop special-cased. Each composed symbol's display text is
+    // simply prefixDef.display (see UNIT_PREFIXES' own comment: "µ" for
+    // "\mu", else identical to the prefix's own token) followed by the
+    // base's OWN correct display text — which is UNIT_LABEL_DISPLAY[u.
+    // symbol] when the base already has its own override entry (true
+    // today only for "\Omega" -> "Ω", set above before this loop runs),
+    // or simply u.symbol itself otherwise (every other base already IS
+    // its own correct display text). This one loop is what makes "kΩ"/
+    // "MΩ"/"µΩ"/"nΩ"/"mΩ"/"cΩ"/"uΩ" all come out correctly (real Ω
+    // glyph, never the literal "\Omega" token text) with no Ω-specific
+    // code here, the same way "µF" already worked before Ω was added to
+    // PREFIXABLE_UNITS.
+    UNIT_PREFIXES.forEach(function (p) {
+      PREFIXABLE_UNITS.forEach(function (u) {
+        UNIT_LABEL_DISPLAY[p.token + u.symbol] = p.display + (UNIT_LABEL_DISPLAY[u.symbol] || u.symbol);
+      });
     });
     // Named DERIVED units only (not every base unit, and NOT a non-SI
     // alternate unit of an existing dims combo like ft/km/lb/gal/etc. —
@@ -2820,6 +3554,117 @@
       throw new Error("solve: did not converge");
     }
 
+    // roots(expr, x, a, b) — the scoped-down ("real roots only, within a
+    // given interval") version of TODO.md's "General polynomial root-
+    // finding" item. Unlike solve(expr, x) above (one fixed starting
+    // guess, converges to whichever single root it happens to find, if
+    // any), this is given an explicit closed interval to search and finds
+    // EVERY real root inside it, via sign-change bracketing + bisection —
+    // not Newton's method: a bracket with a verified sign change is
+    // bisection's own ideal case (guaranteed linear convergence, no
+    // zero-derivative/divergence failure mode to worry about), so there's
+    // no reason to force Newton's machinery in where the simpler, more
+    // robust tool already fits.
+    //
+    // ROOTS_SAMPLES fixes how finely [a,b] is scanned for sign changes —
+    // same honest tradeoff GRAPH_SAMPLES/NEWTON_MAX_ITER above already
+    // model: a finer grid catches more closely-spaced roots, but can
+    // never guarantee catching arbitrarily close ones (two roots closer
+    // together than the grid spacing can both land inside the same
+    // sampled interval and never register a sign change at all) — that's
+    // a fundamental limit of sampling-based detection, not something a
+    // bigger constant actually solves, just pushes further out.
+    //
+    // Known, deliberate, documented limitation: sign-change detection
+    // cannot find a root of EVEN multiplicity — a root where the curve
+    // touches zero and turns back without crossing (e.g. (x-2)^2 at
+    // x=2). The function is zero only at that exact point, and doesn't
+    // change sign on either side of it, so unless the sample grid
+    // happens to land exactly on it, it's invisible to this algorithm
+    // entirely. This is accepted, not a bug to fix here.
+    var ROOTS_SAMPLES = 2000, ROOTS_TOLERANCE = 1e-9, ROOTS_MAX_ITER = 100, ROOTS_DEDUPE_EPS = 1e-6;
+    // Refines a bracket [lo,hi] (with already-verified opposite-sign
+    // values flo/fhi) down to a single root via bisection. Returns null,
+    // not a value, if a midpoint sample can't be evaluated partway
+    // through refinement (a genuine gap inside what should be a
+    // continuous bracket, e.g. a removable-looking discontinuity the
+    // outer scan's two endpoints happened to straddle) — same "skip the
+    // point, don't abort" discipline the outer sampling loop below uses,
+    // just applied mid-refinement instead of only at the initial grid.
+    // Hitting the ROOTS_MAX_ITER cap without converging would mean
+    // bisection's own guaranteed linear convergence somehow didn't hold —
+    // a real bug, not a case to silently truncate, so that's a thrown
+    // error rather than a best-effort return, same discipline
+    // newtonSolve()'s own "did not converge" throw above follows.
+    function refineRootBisection(sampleAt, lo, flo, hi) {
+      for (var iter = 0; iter < ROOTS_MAX_ITER; iter++) {
+        var mid = (lo + hi) / 2;
+        var fmid = sampleAt(mid);
+        if (fmid === null) return null;
+        if (fmid === 0 || (hi - lo) < ROOTS_TOLERANCE) return mid;
+        if ((fmid < 0) === (flo < 0)) { lo = mid; flo = fmid; }
+        else { hi = mid; }
+      }
+      throw new Error("roots: bisection failed to converge within " + ROOTS_MAX_ITER +
+        " iterations on a verified sign-change bracket — this is a real bug, not expected");
+    }
+    // The actual search: samples `exprLatex` (as a function of `varName`,
+    // substituted into a copy of `vars` each time, same evaluation path
+    // newtonSolve() above uses) at ROOTS_SAMPLES+1 evenly-spaced points
+    // across [a,b], records an exact-zero sample directly, bisection-
+    // refines every adjacent opposite-sign pair, then dedupes anything
+    // within ROOTS_DEDUPE_EPS of another found root (a root can land
+    // very close to a sample-grid boundary and get "found" from both
+    // sides otherwise) before returning every result as a sorted column
+    // matrix — always a matrix, even for exactly one root, for a
+    // predictable, uniform result type regardless of how many roots
+    // happen to be found.
+    function findRealRoots(exprLatex, varName, vars, funcs, a, b) {
+      function sampleAt(x) {
+        var v = {}; for (var k in vars) v[k] = vars[k]; v[varName] = x;
+        var fx;
+        try { fx = evaluateLatex(exprLatex, v, funcs); }
+        catch (e) { return null; }
+        // A quantity-valued sample is treated as a guard failure that
+        // aborts the WHOLE call, not a per-sample gap — per this file's
+        // own 2026-11-17 lesson, a genuine structural mismatch like this
+        // (the expression is quantity-valued at all) holds uniformly
+        // across every sampled point, it's never true at some x values
+        // and false at others, so there's nothing to usefully skip past.
+        if (isQuantityValue(fx)) {
+          throw new Error("roots: expression must evaluate to a plain, dimensionless number, not a quantity with units");
+        }
+        if (typeof fx !== "number" || !isFinite(fx)) return null;
+        return fx;
+      }
+      var samples = [];
+      for (var i = 0; i <= ROOTS_SAMPLES; i++) {
+        var x = a + (b - a) * i / ROOTS_SAMPLES;
+        samples.push({ x: x, fx: sampleAt(x) });
+      }
+      var roots = [];
+      for (var i2 = 0; i2 < samples.length; i2++) {
+        if (samples[i2].fx === 0) roots.push(samples[i2].x);
+      }
+      for (var i3 = 0; i3 < samples.length - 1; i3++) {
+        var s1 = samples[i3], s2 = samples[i3 + 1];
+        if (s1.fx === null || s2.fx === null || s1.fx === 0 || s2.fx === 0) continue;
+        if ((s1.fx < 0) !== (s2.fx < 0)) {
+          var r = refineRootBisection(sampleAt, s1.x, s1.fx, s2.x);
+          if (r !== null) roots.push(r);
+        }
+      }
+      roots.sort(function (p, q) { return p - q; });
+      var deduped = [];
+      for (var i4 = 0; i4 < roots.length; i4++) {
+        if (deduped.length === 0 || Math.abs(roots[i4] - deduped[deduped.length - 1]) > ROOTS_DEDUPE_EPS) {
+          deduped.push(roots[i4]);
+        }
+      }
+      if (deduped.length === 0) throw new Error("roots: no real root found in [a, b]");
+      return makeMatrix(deduped.map(function (r) { return [r]; }));
+    }
+
     // odesolve() (TODO.md's "higher-order differential equations" item,
     // Phase 1 — numerical IVP solving, any order/any form). A solved
     // curve is a tagged return value, the exact same convention
@@ -3266,6 +4111,53 @@
         return newtonSolve(arg1, varName, vars, funcs);
       }
 
+      // roots(expr, x, a, b) — the scoped-down real-roots-only version of
+      // TODO.md's "General polynomial root-finding" item (see
+      // findRealRoots()'s own comment above for the algorithm). A
+      // 4-argument call shape new to this file, with its own bespoke
+      // argument handling rather than any of the generic callXxxFn()
+      // helpers above (none fit: those all assume either a fixed
+      // 1-or-2-argument collection/scalar shape, or eager evaluation of
+      // every argument — `expr` here, like solve()'s own first argument,
+      // references `x`, which isn't bound to anything yet, so it has to
+      // be captured raw via captureRawArg() rather than parseExpr()'d
+      // eagerly). `x` needs the identical bare-single-identifier capture
+      // treatment parseSolveCall()'s own second argument already uses
+      // (same reasoning: it names a variable to substitute into, not a
+      // value to evaluate). `a`/`b`, unlike `expr`/`x`, don't reference
+      // anything undefined, so they're ordinary eager parseExpr() calls,
+      // the same way callMatrixIndexFn()'s own scalar index argument is.
+      function parseRootsCall() {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft) eat("(");
+        var exprRaw = captureRawArg();
+        if (!eat(",")) throw new Error("roots expects 4 arguments: roots(expr, x, a, b)");
+        var xRaw = captureRawArg();
+        if (!eat(",")) throw new Error("roots expects 4 arguments: roots(expr, x, a, b)");
+        var aVal = parseExpr();
+        if (!eat(",")) throw new Error("roots expects 4 arguments: roots(expr, x, a, b)");
+        var bVal = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+
+        var xTrim = xRaw.trim();
+        var varName = matchIdentifierAt(xTrim, 0);
+        if (varName === null || varName.length !== xTrim.length) {
+          throw new Error("roots: second argument (x) must be a single identifier naming the variable");
+        }
+        // The familiar "this function requires a plain, dimensionless
+        // number, not a quantity with units" guard, applied to both
+        // interval endpoints — same convention every other builtin here
+        // that needs a plain scalar already uses.
+        if (isQuantityValue(aVal) || isQuantityValue(bVal)) {
+          throw new Error("roots: a and b must be plain, dimensionless numbers, not quantities with units");
+        }
+        if (typeof aVal !== "number" || typeof bVal !== "number") {
+          throw new Error("roots: a and b must be plain scalar numbers, not a range or matrix");
+        }
+        if (!(aVal < bVal)) throw new Error("roots: a must be less than b");
+        return findRealRoots(exprRaw, varName, vars, funcs, aVal, bVal);
+      }
+
       // odesolve(rhsEquation, y, x, ics, xn) — TODO.md's "higher-order
       // differential equations" item, Phase 1. Captures all 5 arguments
       // RAW via captureRawArg() (the first one, rhsEquation, contains
@@ -3480,6 +4372,86 @@
         // through.
         if (isQuantityValue(arg)) throw new Error("this function requires a plain, dimensionless number, not a quantity with units");
         return broadcastUnary(arg, fn);
+      }
+      // normcdf's own two call shapes: the plain 1-argument
+      // standard-normal form (identical to callBuiltin(normalCdfOf)
+      // above, including its quantity guard and broadcasting over a
+      // range x via broadcastUnary()), or, when a comma follows the
+      // first argument, the 3-argument general-normal-distribution
+      // form normcdf(x, mu, sigma) -- TODO.md's "still-unstarted
+      // follow-on" to the standard-normal form. x may still be a
+      // range/broadcast value in EITHER form; mu/sigma (the 3-arg
+      // form's own extra arguments) are plain scalars, evaluated
+      // directly via parseExpr() with no flattenCollection()/
+      // broadcast() of their own -- the same convention callStatFn2()'s
+      // own scalar `p` argument already follows. Kept as its own
+      // purpose-named helper rather than a generic "any builtin can
+      // optionally take distribution params" mechanism, since this
+      // shape belongs to normcdf alone -- normpdf stays exactly
+      // callBuiltin(normalPdfOf), unchanged, standard-normal-only.
+      function callNormCdfFn() {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft && !eat("(")) throw new Error("expected ( after function name");
+        var x = parseExpr();
+        if (!eat(",")) {
+          if (usesLeft) eat("\\right)"); else eat(")");
+          if (isQuantityValue(x)) throw new Error("this function requires a plain, dimensionless number, not a quantity with units");
+          return broadcastUnary(x, normalCdfOf);
+        }
+        var mu = parseExpr();
+        if (!eat(",")) throw new Error("normcdf expects 1 argument (x) or 3 (x, mu, sigma)");
+        var sigma = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+        if (isQuantityValue(x)) throw new Error("this function requires a plain, dimensionless number, not a quantity with units");
+        if (isQuantityValue(mu) || isQuantityValue(sigma)) throw new Error("normcdf: mu and sigma must be plain, dimensionless numbers, not quantities with units");
+        if (sigma <= 0) throw new Error("normcdf: sigma must be a positive number");
+        return broadcastUnary(x, function (xv) { return normalCdfOf((xv - mu) / sigma); });
+      }
+      // callDistFn(name, fn) / callDistFn2(name, fn) — the shared
+      // "x (broadcastable) + exactly 1/2 plain scalar parameter(s)" call
+      // shapes for the Gamma/chi-squared distribution functions below
+      // (chi2pdf/chi2cdf use callDistFn; gammapdf/gammacdf use
+      // callDistFn2), generalizing callNormCdfFn()'s own 3-argument
+      // shape above rather than writing one-off duplicate parsing code
+      // for each. x is parsed via parseExpr() and broadcast over via
+      // broadcastUnary() (same as every other builtin's single
+      // broadcastable argument); the parameter(s) are plain scalar
+      // sub-expressions via parseExpr() directly, with no
+      // flattenCollection()/broadcast() of their own — the same
+      // convention callStatFn2()'s own scalar `p` argument and
+      // callNormCdfFn()'s mu/sigma above already follow. `fn` is called
+      // only once every argument is a plain value with broadcasting
+      // already resolved (fn(x, p1) / fn(x, p1, p2)) — fn itself is
+      // responsible for any domain-specific (e.g. "k must be positive")
+      // error, naming which parameter; this helper only enforces the
+      // generic dimensionless-quantity guard every other builtin here
+      // already uses. A later stage reuses callDistFn for tpdf/tcdf and
+      // callDistFn2 for fpdf/fcdf/betapdf/betacdf — this exact shape
+      // (parameter order, when fn is invoked) is depended on by that
+      // later work, not just this one.
+      function callDistFn(name, fn) {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft && !eat("(")) throw new Error("expected ( after function name");
+        var x = parseExpr();
+        if (!eat(",")) throw new Error(name + " expects 2 arguments (x, k)");
+        var p1 = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+        if (isQuantityValue(x)) throw new Error("this function requires a plain, dimensionless number, not a quantity with units");
+        if (isQuantityValue(p1)) throw new Error(name + "'s parameters must be plain, dimensionless numbers, not quantities with units");
+        return broadcastUnary(x, function (xv) { return fn(xv, p1); });
+      }
+      function callDistFn2(name, fn) {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft && !eat("(")) throw new Error("expected ( after function name");
+        var x = parseExpr();
+        if (!eat(",")) throw new Error(name + " expects 3 arguments (x, k, theta)");
+        var p1 = parseExpr();
+        if (!eat(",")) throw new Error(name + " expects 3 arguments (x, k, theta)");
+        var p2 = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+        if (isQuantityValue(x)) throw new Error("this function requires a plain, dimensionless number, not a quantity with units");
+        if (isQuantityValue(p1) || isQuantityValue(p2)) throw new Error(name + "'s parameters must be plain, dimensionless numbers, not quantities with units");
+        return broadcastUnary(x, function (xv) { return fn(xv, p1, p2); });
       }
       // Exponentiation: "^" followed by either a braced group (as
       // MathQuill writes a multi-character exponent) or a single atom.
@@ -3735,6 +4707,23 @@
         if (src.startsWith("solve", pos) && (src.startsWith("(", pos + 5) || src.startsWith("\\left(", pos + 5))) {
           pos += 5;
           return parseSolveCall();
+        }
+        // roots(expr, x, a, b) — the scoped-down real-roots-only version
+        // of TODO.md's "General polynomial root-finding" item (see
+        // findRealRoots()'s own comment, far above, for the algorithm,
+        // and parseRootsCall()'s own comment for the argument shape).
+        // Checked empirically the same way as every other multi-letter
+        // builtin above (a throwaway MathField, typing "roots(2,3)" and
+        // reading back .latex()): comes back as plain typed letters
+        // ("roots\left(2,3\right)"), not a recognized MathQuill command —
+        // so it gets the identical literal-substring-gated-on-"("
+        // treatment trace/solve above use, same collision-risk reasoning
+        // (it would take spelling out "r*o*o*t*s" as five separate
+        // single-letter variable multiplications AND immediately opening
+        // a call-shaped paren right after).
+        if (src.startsWith("roots", pos) && (src.startsWith("(", pos + 5) || src.startsWith("\\left(", pos + 5))) {
+          pos += 5;
+          return parseRootsCall();
         }
         // odesolve(rhsEquation, y, x, ics, xn) — TODO.md's "higher-order
         // differential equations" item, Phase 1. Same situation as
@@ -3997,18 +4986,107 @@
         // against the "norm" check just above regardless of ordering:
         // that check's own gate requires a "(" immediately after "norm",
         // which "normcdf("/"normpdf(" never satisfy (the next character
-        // is "c"/"p", not "("). Each takes a single scalar x (NOT a
-        // collection) and goes through callBuiltin()/broadcastUnary() —
-        // the same shape floor/ceil/sin/ln above use, not callStatFn()'s
-        // collection-reducing shape every other stat function on this
-        // page uses.
+        // is "c"/"p", not "("). normpdf stays standard-normal-only, a
+        // single scalar x (NOT a collection) through
+        // callBuiltin()/broadcastUnary() — the same shape floor/ceil/
+        // sin/ln above use, not callStatFn()'s collection-reducing
+        // shape every other stat function on this page uses. normcdf
+        // now ALSO accepts a general-distribution 3-argument form
+        // (x, mu, sigma) — see callNormCdfFn()'s own comment above for
+        // why it needs its own call-shape helper instead of
+        // callBuiltin().
         if (src.startsWith("normpdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
           pos += 7;
           return callBuiltin(normalPdfOf);
         }
         if (src.startsWith("normcdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
           pos += 7;
-          return callBuiltin(normalCdfOf);
+          return callNormCdfFn();
+        }
+        // gamma(x) / gammapdf(x,k,theta) / gammacdf(x,k,theta) /
+        // chi2pdf(x,k) / chi2cdf(x,k) — TODO.md's "continuous
+        // probability distributions needing the real Gamma function"
+        // item, stage 1 (Gamma function + its two direct special
+        // cases; Student's t/F/Beta are a later stage). Checked
+        // empirically the same way as every other multi-letter builtin
+        // above (a throwaway MathField, typing each name followed by
+        // "(" and reading back .latex()): none of the five collides
+        // with MathQuill's native autoOperatorNames table (all five
+        // come back as plain typed letters, e.g.
+        // "gamma\left(\right)"/"chi2pdf\left(\right)", never a
+        // recognized command — unlike "min" above). Order among the
+        // five doesn't matter for correctness: each check's own
+        // paren-gate requires a "(" immediately after the matched
+        // name, so e.g. "gamma(" can never falsely match text that's
+        // actually "gammapdf(" — the character right after "gamma"
+        // there is "p", not "(". gamma(x) is the simple one-scalar-
+        // argument shape every other NATIVE_BUILTINS-style transcendental
+        // function already uses (callBuiltin(), broadcasting over a
+        // range x via broadcastUnary()); gammapdf/gammacdf and
+        // chi2pdf/chi2cdf use the new callDistFn2()/callDistFn() call
+        // shapes just above (2 and 1 plain scalar parameters,
+        // respectively) — see lnGammaOf()'s own comment far above for
+        // why the actual PDF/CDF math lives there, not here.
+        if (src.startsWith("gamma", pos) && (src.startsWith("(", pos + 5) || src.startsWith("\\left(", pos + 5))) {
+          pos += 5;
+          return callBuiltin(gammaOf);
+        }
+        if (src.startsWith("gammapdf", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
+          pos += 8;
+          return callDistFn2("gammapdf", gammaPdfOf);
+        }
+        if (src.startsWith("gammacdf", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
+          pos += 8;
+          return callDistFn2("gammacdf", gammaCdfOf);
+        }
+        if (src.startsWith("chi2pdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
+          pos += 7;
+          return callDistFn("chi2pdf", chi2PdfOf);
+        }
+        if (src.startsWith("chi2cdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
+          pos += 7;
+          return callDistFn("chi2cdf", chi2CdfOf);
+        }
+        // tpdf(x,nu)/tcdf(x,nu)/fpdf(x,d1,d2)/fcdf(x,d1,d2)/
+        // betapdf(x,a,b)/betacdf(x,a,b) — stage 2 (final stage) of
+        // TODO.md's "continuous probability distributions needing the
+        // real Gamma function" item. Checked empirically the same way
+        // as stage 1 (a throwaway MathField, typing each name followed
+        // by "(" and reading back .latex()): none of the six collides
+        // with MathQuill's native autoOperatorNames table — all six
+        // come back as plain typed letters. tpdf/tcdf reuse callDistFn
+        // (x broadcastable + 1 plain scalar parameter, nu); fpdf/fcdf/
+        // betapdf/betacdf reuse callDistFn2 (x broadcastable + 2 plain
+        // scalar parameters) — see lnBetaOf()'s own comment far above
+        // for why the actual PDF/CDF math (and the incomplete-beta
+        // primitive they share) lives there, not here. The paren-gate
+        // on each check is what prevents "t"/"f" (otherwise-unreserved
+        // plain identifier letters in this grammar) from ambiguating
+        // with these names, same reasoning as every other paren-gated
+        // builtin above.
+        if (src.startsWith("tpdf", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callDistFn("tpdf", tPdfOf);
+        }
+        if (src.startsWith("tcdf", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callDistFn("tcdf", tCdfOf);
+        }
+        if (src.startsWith("fpdf", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callDistFn2("fpdf", fPdfOf);
+        }
+        if (src.startsWith("fcdf", pos) && (src.startsWith("(", pos + 4) || src.startsWith("\\left(", pos + 4))) {
+          pos += 4;
+          return callDistFn2("fcdf", fCdfOf);
+        }
+        if (src.startsWith("betapdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
+          pos += 7;
+          return callDistFn2("betapdf", betaPdfOf);
+        }
+        if (src.startsWith("betacdf", pos) && (src.startsWith("(", pos + 7) || src.startsWith("\\left(", pos + 7))) {
+          pos += 7;
+          return callDistFn2("betacdf", betaCdfOf);
         }
         // Multi-letter unit symbols (mol, cd, Pa, Hz, Wb, ft/in/mi, lb/oz,
         // hr, gal — see the units database above): checked as a literal
@@ -4098,9 +5176,10 @@
           //
           // matchCompoundSubscriptAt() only recognizes a subscript shaped
           // like parseDefinitionLHS()'s own narrower compound-name
-          // grammar (a single matchIdentifierAt() token, or a plain
-          // non-negative integer — never a comma pair, a nested
-          // subscript, or an arbitrary expression) — but that alone
+          // grammar (a single matchIdentifierAt() token, a plain
+          // non-negative integer, or a plain multi-letter word — never a
+          // comma pair, a nested subscript, or an arbitrary expression)
+          // — but that alone
           // isn't what gates this: resolution additionally requires the
           // combined name to already be a REGISTERED key, so this is a
           // zero-regression addition. Nothing before this feature ever
@@ -4347,8 +5426,9 @@
     // nothing before this feature ever produced a registry entry keyed
     // on a compound string, so every pre-existing single-letter-name
     // document is completely unaffected. A subscript that doesn't match
-    // this narrower grammar (a nested subscript, a multi-letter word,
-    // anything combinatoric) just isn't consumed here at all — `name`
+    // this narrower grammar (a nested subscript, anything combinatoric,
+    // or a word MathQuill itself auto-recognizes as one of its own
+    // operator-name commands) just isn't consumed here at all — `name`
     // stays the bare base letter and `rest` keeps the untouched "_..."
     // for whatever happened with it before this feature existed.
     function parseDefinitionLHS(latex) {
@@ -7102,25 +8182,56 @@
     // Only the trailing cell (last column of the last row) deletes anything;
     // backspacing inside an earlier empty cell is left to MathQuill (nothing
     // to delete there, so it's a no-op), which keeps this simple.
+    //
+    // The trailing cell's own removal is additionally gated on that cell
+    // actually being EMPTY — confirmed live 2026-12-07 that without this
+    // check, Backspace at the absolute start of a NON-empty trailing
+    // cell (e.g. a 1x1 matrix holding "5", or a multi-row matrix's last
+    // row holding "2") silently discarded that cell's content: MathQuill
+    // calls deleteOutOf whenever the cursor sits at the cell's own left
+    // edge with nothing immediately adjacent, regardless of whether the
+    // cell has content further away, the same false "already empty"
+    // assumption onDeleteOutOf() (math/graph lines) had to be fixed for.
+    // Word's own paragraph-merge has no equivalent here either (merging
+    // a cell's content into the PREVIOUS notebook line makes no more
+    // sense than merging two separate equations — see onDeleteOutOf()'s
+    // own comment), so a non-empty trailing cell at its own start is
+    // correctly a no-op, matching the already-existing "earlier empty
+    // cell" no-op just above it.
     function matrixDeleteOutOf(line, r, c, dir) {
-      if (dir !== MQ.L) return;
       var lastRow = line.rows.length - 1;
       var lastCol = line.rows[lastRow].length - 1;
-      if (r !== lastRow || c !== lastCol) return;
+      if (dir === MQ.L) {
+        if (r !== lastRow || c !== lastCol) return;
+        if (line.rows[r][c].latex() !== "") return;
 
-      if (line.rows.length === 1 && line.rows[0].length === 1) {
-        focusLine(revertToPending(line), true);
+        if (line.rows.length === 1 && line.rows[0].length === 1) {
+          focusLine(revertToPending(line), true);
+          return;
+        }
+        var el = cellElementAt(line, r, c);
+        if (el) el.remove();
+        line.rows[r].pop();
+        if (line.rows[r].length === 0) {
+          line.rows.pop();
+          focusCell(line, line.rows.length - 1, line.rows[line.rows.length - 1].length - 1);
+        } else {
+          focusCell(line, r, line.rows[r].length - 1);
+        }
         return;
       }
-      var el = cellElementAt(line, r, c);
-      if (el) el.remove();
-      line.rows[r].pop();
-      if (line.rows[r].length === 0) {
-        line.rows.pop();
-        focusCell(line, line.rows.length - 1, line.rows[line.rows.length - 1].length - 1);
-      } else {
-        focusCell(line, r, line.rows[r].length - 1);
-      }
+      // dir === MQ.R (Delete key): only meaningful at the matrix's own
+      // TRAILING cell — crossing out to the next notebook line, the
+      // boundary-crossing case this app scopes a structured line type
+      // to (see onDeleteOutOf()'s mirror comment for math/graph lines).
+      // Every other cell's own forward edge is internal matrix
+      // navigation (already handled by matrixMoveOutOf()/Tab), left
+      // untouched here, same as before this fix.
+      if (r !== lastRow || c !== lastCol) return;
+      var i = indexOf(line);
+      if (i >= lines.length - 1) return;
+      var next = lines[i + 1];
+      if (isLineEmpty(next)) removeLine(next);
     }
 
     // Shared by convertToMatrix() (unnamed, "[" on a pending line) and
@@ -7588,30 +8699,61 @@
 
     // Backspace-when-empty: a plain assign/return statement (role ===
     // "expr"; break/continue have no field to even call this from) always
-    // removes itself. A for/while/if's FIRST header field ("var" for
-    // `for`, "cond" for `while`/`if`) removes the WHOLE structure too,
-    // but only when isStructurePristine() says nothing has been typed
-    // into it anywhere yet — see the section header comment for why this
-    // is deliberately narrower than "any empty header field deletes".
+    // removes itself — but ONLY when that field is actually empty (see
+    // this guard's own note just below; a for/while/if's FIRST header
+    // field ("var" for `for`, "cond" for `while`/`if`) removes the WHOLE
+    // structure too, but only when isStructurePristine() says nothing has
+    // been typed into it anywhere yet — see the section header comment
+    // for why this is deliberately narrower than "any empty header field
+    // deletes" (isStructurePristine() already requires that field's own
+    // emptiness as part of its check, so it needed no separate fix here).
     // Every other header field (a `for`'s second field, "coll") just
     // moves focus to the previous field, same as always — intra-
     // structure navigation, never a deletion gesture.
     function onProgramDeleteOutOf(progLine, stmt, role, dir) {
-      if (dir !== MQ.L) return;
-      if (role === "expr") {
-        deleteStatementAndFocusPrev(progLine, stmt, role);
+      if (dir === MQ.L) {
+        if (role === "expr") {
+          // Guard added 2026-12-07: MathQuill's deleteOutOf fires at a
+          // field's absolute left edge regardless of whether the field
+          // still has content to the right — confirmed live that
+          // without this check, Backspace at the start of a NON-empty
+          // assign/return statement (e.g. "77") silently deleted the
+          // whole statement, the same false "already empty" assumption
+          // onDeleteOutOf()/matrixDeleteOutOf() had to be fixed for. A
+          // non-empty statement at its own start is correctly a no-op
+          // instead (can't merge one statement's expression into the
+          // PREVIOUS field/line any more than two separate math-line
+          // equations can — see onDeleteOutOf()'s own comment).
+          if (programFieldFor(stmt, role).latex() !== "") return;
+          deleteStatementAndFocusPrev(progLine, stmt, role);
+          return;
+        }
+        var isFirstHeaderField = (stmt.kind === "for" && role === "var") ||
+          ((stmt.kind === "while" || stmt.kind === "if") && role === "cond");
+        if (isFirstHeaderField && isStructurePristine(stmt)) {
+          deleteStatementAndFocusPrev(progLine, stmt, role);
+          return;
+        }
+        var list0 = programFieldList(progLine);
+        var idx0 = programFieldIndex(progLine, stmt, role);
+        if (idx0 > 0) programFieldFor(list0[idx0 - 1].stmt, list0[idx0 - 1].role).focus();
+        else { var i0 = indexOf(progLine); if (i0 > 0) focusLine(lines[i0 - 1], true); }
         return;
       }
-      var isFirstHeaderField = (stmt.kind === "for" && role === "var") ||
-        ((stmt.kind === "while" || stmt.kind === "if") && role === "cond");
-      if (isFirstHeaderField && isStructurePristine(stmt)) {
-        deleteStatementAndFocusPrev(progLine, stmt, role);
-        return;
-      }
-      var list0 = programFieldList(progLine);
-      var idx0 = programFieldIndex(progLine, stmt, role);
-      if (idx0 > 0) programFieldFor(list0[idx0 - 1].stmt, list0[idx0 - 1].role).focus();
-      else { var i0 = indexOf(progLine); if (i0 > 0) focusLine(lines[i0 - 1], true); }
+      // dir === MQ.R (Delete key): only meaningful at the program's own
+      // LAST field in reading order — crossing out to the next notebook
+      // line, the boundary-crossing case this app scopes a structured
+      // line type to (see onDeleteOutOf()'s mirror comment for math/
+      // graph lines). Every other field's own forward edge is internal
+      // program navigation, deliberately left untouched/a no-op here,
+      // same as before this fix.
+      var listR = programFieldList(progLine);
+      var idxR = programFieldIndex(progLine, stmt, role);
+      if (idxR !== listR.length - 1) return;
+      var iR = indexOf(progLine);
+      if (iR >= lines.length - 1) return;
+      var nextR = lines[iR + 1];
+      if (isLineEmpty(nextR)) removeLine(nextR);
     }
 
     // Left/Right at a field's edge: step to the adjacent entry in
@@ -7909,6 +9051,13 @@
     // past about 15-20 per axis it just reads as noise — and it's an N^2
     // cost instead of 2D's N, so keeping it modest matters more here.
     var GRAPH3D_SAMPLES = 15;
+    // A vector field plot (see renderVectorField()) samples a
+    // GRAPHVF_SAMPLES x GRAPHVF_SAMPLES grid, same reasoning as
+    // GRAPH3D_SAMPLES just above — a denser arrow grid reads as visual
+    // clutter (arrows overlapping/crowding each other) long before it
+    // adds any real information, and it's the same O(N^2) sampling cost
+    // per keystroke. Kept in the same modest 10-20-per-axis range.
+    var GRAPHVF_SAMPLES = 15;
 
     // Draws one straight-line SVG <line> element — the building block
     // both axis lines in renderGraph() are made of.
@@ -7950,6 +9099,226 @@
       }
     }
 
+    // vectorfield(P,Q) — a third graph mode, distinct from the 2D-curve/
+    // 3D-surface pair detectGraphMode() tells apart above. The user's
+    // own resolved input-method choice (see PROGRESS.md): P and Q are
+    // two ORDINARY, already-defined scalar functions P(x,y)/Q(x,y),
+    // defined on earlier math lines with this app's existing function-
+    // definition machinery completely unchanged — not some new inline
+    // vector-expression syntax. Recognized by renderGraph() checking
+    // whether the typed expression's raw LaTeX literally starts with
+    // "vectorfield(" or "vectorfield\left(" — unlike the 2D/3D case,
+    // there's no ambiguity to resolve here (the syntax itself is the
+    // unambiguous signal), so this is checked BEFORE detectGraphMode()
+    // ever runs, and the evaluate-and-catch heuristic is skipped
+    // entirely for this case.
+    function isVectorFieldExpr(exprLatex) {
+      return exprLatex.indexOf("vectorfield(") === 0 || exprLatex.indexOf("vectorfield\\left(") === 0;
+    }
+
+    // Captures the raw text between vectorfield(...)'s own matching
+    // parens — same depth-tracked "\left(...\right)" vs. bare "(...)"
+    // handling captureRawArg()/captureMatrixLiteralBody() use inside
+    // evaluateLatex()'s own closure, duplicated here as a standalone
+    // function since this runs in renderGraph(), before evaluateLatex()
+    // is ever entered for this line (vectorfield(P,Q) isn't a scalar/
+    // matrix expression at all — there's nothing for evaluateLatex()
+    // itself to usefully return, so this never becomes part of its
+    // grammar). Returns {inner, end} or null if the parens never
+    // actually close (unterminated) — null here means "not well-formed
+    // enough to even extract arguments from," which is NOT the same as
+    // "zero/wrong argument count" (that's a normal thrown error once
+    // splitTopLevelComma() sees the captured inner text) — both end up
+    // surfaced as the same kind of clear, named error to the user
+    // either way, via parseVectorFieldCall() below.
+    function matchVectorFieldCallArgs(exprLatex) {
+      var NAME = "vectorfield";
+      if (exprLatex.slice(0, NAME.length) !== NAME) return null;
+      var pos = NAME.length;
+      var usesLeft = exprLatex.startsWith("\\left(", pos);
+      if (usesLeft) pos += 6;
+      else if (exprLatex[pos] === "(") pos += 1;
+      else return null;
+
+      var start = pos, depth = 1;
+      while (pos < exprLatex.length) {
+        if (exprLatex.startsWith("\\right)", pos)) {
+          depth--;
+          if (depth === 0) return { inner: exprLatex.slice(start, pos), end: pos + 7 };
+          pos += 7; continue;
+        }
+        if (exprLatex[pos] === ")") {
+          depth--;
+          if (depth === 0) return { inner: exprLatex.slice(start, pos), end: pos + 1 };
+          pos++; continue;
+        }
+        if (exprLatex.startsWith("\\left(", pos)) { depth++; pos += 6; continue; }
+        if (exprLatex[pos] === "(") { depth++; pos++; continue; }
+        pos++;
+      }
+      return null; // unterminated
+    }
+
+    // Parses vectorfield(P,Q)'s two arguments as bare identifiers (via
+    // matchIdentifierAt() — the same single-Latin-letter-or-Greek-
+    // command token every other name in this grammar uses) and looks
+    // them up in `defs.funcs` (the same function-definition collection
+    // collectDefinitions() already produces for every other graph-line
+    // use of a previously-defined function, e.g. plotting "f(x)" as an
+    // ordinary 2D curve). Every failure mode here gets the same clear,
+    // named-error treatment this file's other builtins already use
+    // (see roots()'s/odesolve()'s own argument-validation errors) —
+    // thrown as an ordinary Error, caught by renderGraph()'s own
+    // try/catch and shown via appendErrorResult(), never a silent blank
+    // render or an unrelated crash.
+    function parseVectorFieldCall(exprLatex, defs) {
+      var call = matchVectorFieldCallArgs(exprLatex);
+      if (call === null) {
+        throw new Error("vectorfield: missing closing parenthesis, expected vectorfield(P,Q)");
+      }
+      var argParts = splitTopLevelComma(call.inner);
+      if (argParts.length !== 2) {
+        throw new Error("vectorfield expects exactly 2 arguments: vectorfield(P,Q), got " + argParts.length);
+      }
+      var pTrim = argParts[0].trim();
+      var pName = matchIdentifierAt(pTrim, 0);
+      if (pName === null || pName.length !== pTrim.length) {
+        throw new Error("vectorfield: first argument (P) must be a single previously-defined function name");
+      }
+      var qTrim = argParts[1].trim();
+      var qName = matchIdentifierAt(qTrim, 0);
+      if (qName === null || qName.length !== qTrim.length) {
+        throw new Error("vectorfield: second argument (Q) must be a single previously-defined function name");
+      }
+      if (!defs.funcs || !(pName in defs.funcs)) {
+        throw new Error("vectorfield: " + pName + " is not a defined function");
+      }
+      if (!defs.funcs || !(qName in defs.funcs)) {
+        throw new Error("vectorfield: " + qName + " is not a defined function");
+      }
+      var pFn = defs.funcs[pName], qFn = defs.funcs[qName];
+      if (pFn.params.length !== 2) {
+        throw new Error("vectorfield: " + pName + " must take exactly 2 parameters (x,y), got " + pFn.params.length);
+      }
+      if (qFn.params.length !== 2) {
+        throw new Error("vectorfield: " + qName + " must take exactly 2 parameters (x,y), got " + qFn.params.length);
+      }
+      return { pFn: pFn, qFn: qFn };
+    }
+
+    // Calls a plain {params, body|program} function value (the same
+    // shape collectDefinitions() produces, and the same shape
+    // evaluateLatex()'s own parseAtom() function-call case above
+    // invokes) with exactly 2 argument values, reusing that same
+    // calling convention: start from whatever vars are already in
+    // scope (so a function body can still reference an earlier line's
+    // own variable), then override just the function's own two
+    // parameter names. `fn.program` (a program-block function body —
+    // see collectDefinitions()'s "program" case) dispatches to
+    // runProgram() instead of recursing into evaluateLatex(), exactly
+    // as parseAtom()'s own function-call case already does.
+    function callDefinedFn2(fn, a, b, outerVars, funcs) {
+      var callVars = {};
+      for (var k in outerVars) callVars[k] = outerVars[k];
+      callVars[fn.params[0]] = a;
+      callVars[fn.params[1]] = b;
+      return fn.program ? runProgram(fn.program, callVars, funcs) : evaluateLatex(fn.body, callVars, funcs);
+    }
+
+    // Draws one vector-field arrow (a short unit-direction line segment
+    // plus a simple two-stroke arrowhead at its tip) — the only new SVG
+    // primitive this mode needs, in the same hand-drawn, no-library
+    // style as renderGraph3D()'s own wireframe mesh. `tailPx`/`tipPx`
+    // are already-projected [x,y] pixel pairs.
+    function appendVectorArrow(svg, tailPx, tipPx) {
+      function seg(x1, y1, x2, y2) {
+        var el = document.createElementNS(svg.namespaceURI, "line");
+        el.setAttribute("x1", x1);
+        el.setAttribute("y1", y1);
+        el.setAttribute("x2", x2);
+        el.setAttribute("y2", y2);
+        el.setAttribute("class", "graph-vector");
+        svg.appendChild(el);
+      }
+      seg(tailPx[0], tailPx[1], tipPx[0], tipPx[1]);
+      var angle = Math.atan2(tipPx[1] - tailPx[1], tipPx[0] - tailPx[0]);
+      var headLen = 4.5, headSpread = Math.PI / 7; // ~25.7 degrees off the shaft, each side
+      seg(tipPx[0], tipPx[1],
+        tipPx[0] - headLen * Math.cos(angle - headSpread), tipPx[1] - headLen * Math.sin(angle - headSpread));
+      seg(tipPx[0], tipPx[1],
+        tipPx[0] - headLen * Math.cos(angle + headSpread), tipPx[1] - headLen * Math.sin(angle + headSpread));
+    }
+
+    // Renders vectorfield(P,Q): samples a GRAPHVF_SAMPLES x
+    // GRAPHVF_SAMPLES grid over the SAME fixed [-GRAPH_DOMAIN,
+    // GRAPH_DOMAIN] domain on BOTH axes (reused for consistency with
+    // the 2D/3D cases — no new domain-customization syntax, per this
+    // app's deliberately minimal "one placeholder" philosophy), and at
+    // each grid point draws a UNIT-length arrow pointing in (P,Q)'s own
+    // direction there — the user's own explicit, resolved choice over
+    // magnitude-scaled arrows (see PROGRESS.md): simpler, and every
+    // arrow the same length regardless of how fast the field grows.
+    //
+    // Unlike renderGraph()'s own non-uniform W/H scaling (x's domain and
+    // y's auto-scaled VALUE range are two different quantities there, so
+    // there's no reason they'd share a scale) — here x and y are the
+    // SAME kind of quantity (two spatial coordinates in one plane), so
+    // both axes use one shared, uniform pixel scale; using mismatched
+    // per-axis scales the way renderGraph() does would visually distort
+    // every arrow's direction (e.g. the required rotational-field check
+    // below would render as ellipses instead of circles).
+    //
+    // A grid point whose sampled (dx,dy) can't be evaluated (an
+    // undefined reference, a non-finite result, ...) skips just that
+    // one arrow — same "a gap instead of something spurious" philosophy
+    // renderGraph()'s own 2D curve already documents, just applied per-
+    // arrow instead of per-curve-segment. A point where the field is
+    // exactly (0,0) also draws nothing there (a zero-length arrow has no
+    // direction to show, and dividing by a zero magnitude would produce
+    // NaN coordinates) rather than crashing or drawing a stray mark.
+    function renderVectorField(line, pFn, qFn, defs) {
+      var svg = line.svg;
+      var N = GRAPHVF_SAMPLES;
+      var W = 600, H = 300;
+      var scale = Math.min(W, H) / (2 * GRAPH_DOMAIN);
+      var cx = W / 2, cy = H / 2;
+      function toPx(x, y) { return [cx + x * scale, cy - y * scale]; }
+
+      appendGraphLine(svg, cx, 0, cx, H);
+      appendGraphLine(svg, 0, cy, W, cy);
+
+      var gridStep = (2 * GRAPH_DOMAIN) / (N - 1);
+      var arrowLen = gridStep * 0.7; // shorter than the grid spacing so adjacent arrows don't overlap
+
+      function callVarsFor(fn) {
+        var vars = freshBuiltinVars();
+        for (var k in defs.vars) {
+          if (k !== fn.params[0] && k !== fn.params[1]) vars[k] = defs.vars[k];
+        }
+        return vars;
+      }
+
+      for (var i = 0; i < N; i++) {
+        var gx = -GRAPH_DOMAIN + i * gridStep;
+        for (var j = 0; j < N; j++) {
+          var gy = -GRAPH_DOMAIN + j * gridStep;
+          try {
+            var dx = callDefinedFn2(pFn, gx, gy, callVarsFor(pFn), defs.funcs);
+            var dy = callDefinedFn2(qFn, gx, gy, callVarsFor(qFn), defs.funcs);
+            if (typeof dx !== "number" || typeof dy !== "number" || !isFinite(dx) || !isFinite(dy)) continue;
+            var mag = Math.sqrt(dx * dx + dy * dy);
+            if (!(mag > 1e-9)) continue; // zero vector: draw nothing, not a NaN-length arrow
+            var ux = dx / mag, uy = dy / mag;
+            var tailPx = toPx(gx, gy);
+            var tipPx = toPx(gx + ux * arrowLen, gy + uy * arrowLen);
+            appendVectorArrow(svg, tailPx, tipPx);
+          } catch (e) {
+            continue; // this one sample couldn't be evaluated: skip just this arrow
+          }
+        }
+      }
+    }
+
     // Samples the graph's expression across [-GRAPH_DOMAIN, GRAPH_DOMAIN],
     // binding "x" to each sample on top of whatever collectDefinitions()
     // finds above this line (so a graph can plot a previously-defined
@@ -7966,13 +9335,36 @@
     // "y ="/"z =" label to the left of the field is kept in sync here,
     // live on every edit, since the mode can only be known after
     // evaluating, not when the line was first created.
+    //
+    // vectorfield(P,Q) is checked FIRST, before any of that — see
+    // isVectorFieldExpr()'s own comment for why this third mode skips
+    // detectGraphMode()'s evaluate-and-catch heuristic entirely rather
+    // than going through it. A malformed call (bad argument count, an
+    // undefined name, wrong arity) throws a clear, named error from
+    // parseVectorFieldCall(), caught here and shown the same way a
+    // failed "=" evaluation is elsewhere in this file (appendErrorResult()
+    // — see its own comment) rather than crashing or leaving a silent
+    // blank plot.
     function renderGraph(line) {
       var svg = line.svg;
       while (svg.firstChild) svg.removeChild(svg.firstChild);
+      if (line.resultErrorEl) { line.resultErrorEl.remove(); line.resultErrorEl = null; }
 
       var exprLatex = line.mathField.latex();
       if (!exprLatex) return;
       var defs = collectDefinitions(line);
+
+      if (isVectorFieldExpr(exprLatex)) {
+        line.graphMode = "vectorfield";
+        line.yLabelEl.textContent = "";
+        try {
+          var vf = parseVectorFieldCall(exprLatex, defs);
+          renderVectorField(line, vf.pFn, vf.qFn, defs);
+        } catch (e) {
+          appendErrorResult(line, e.message);
+        }
+        return;
+      }
 
       var mode = detectGraphMode(exprLatex, defs);
       line.graphMode = mode;
@@ -8174,6 +9566,13 @@
     // shortcut for that; the label just switches from "y =" to "z ="
     // live, which is why it's a span renderGraph() can update rather
     // than a fixed string set once here.
+    //
+    // It also doubles as a vector field plot when typed as
+    // vectorfield(P,Q), P and Q being two ordinary scalar functions
+    // defined on earlier lines — see isVectorFieldExpr()/renderGraph()'s
+    // own comments. Also no separate shortcut: same single expression
+    // field, same live detection-on-every-edit mechanism, just a third
+    // possible outcome.
     function convertToGraph(line) {
       var container = document.createElement("div");
       container.className = "line graph-line";
@@ -8218,25 +9617,307 @@
       mathField.focus();
     }
 
-    // Enter/Backspace for a plain contenteditable line — used by pending
-    // lines and (since convertToHeading never replaces the element, only
-    // its class/content) heading lines too. Enter always inserts a new
-    // line below; Backspace only does something special when the line is
-    // already empty, in which case it removes the line and lands the
-    // cursor at the end of whatever's above it. A non-empty line's
-    // Backspace is left alone, so it just deletes text normally.
+    // Word-style merge of `line`'s own (non-empty) text onto the END of
+    // the PREVIOUS line's text — only called when that previous line is
+    // ALSO pending/heading (plain text), the one case where "Backspace
+    // at a paragraph's start joins it onto the previous paragraph" has
+    // an actual well-defined meaning here (see wireLineKeydown()'s own
+    // comment for why every other previous-line type stays a no-op
+    // instead). Lands the caret exactly at the join point, same
+    // convention every other merge in this file already follows.
+    function mergeLineIntoPrevious(line) {
+      var prev = lines[indexOf(line) - 1];
+      var joinOffset = prev.el.textContent.length;
+      prev.el.textContent = prev.el.textContent + line.el.textContent;
+      removeLine(line);
+      placeCaretAtOffset(prev.el, joinOffset);
+    }
+
+    // --- Sub-line text-RANGE selection: extend/delete/copy machinery --
+    // (the rest of the feature — state + rendering — lives up near
+    // lineSelection's own equivalents, see textSelection's own comment
+    // there). Everything below is the part that actually needs the
+    // editing primitives (removeLine/insertLineBefore/After/
+    // mergeLineIntoPrevious/createPendingLine/placeCaretAtOffset), which
+    // is why it's declared down here instead.
+
+    // `position` -> the adjacent position one character/atomic-line to
+    // the right, or null if there isn't one (already at the document's
+    // very end). A position is `{idx, offset}`: offset is a real
+    // character index into a pending/heading line's own text, or null
+    // for "this whole line is included, atomically" (every structured
+    // line, always — see textSelection's own header comment). Crossing
+    // OUT of a line (off the end of its text, or out of a structured
+    // line entirely) and INTO the next one happens in the exact same
+    // single step, mirroring the plain ArrowLeft/ArrowRight boundary-
+    // crossing fix shipped the same day this feature was designed
+    // (search this file for "ArrowLeft / ArrowRight on a plain pending
+    // or heading line") — landing on the very first character/position
+    // of whatever's next, never a separate "at the boundary" state.
+    function positionAtLineStart(idx) {
+      var line = lines[idx];
+      if (line.type === "pending" || line.type.indexOf("heading") === 0) return { idx: idx, offset: 0 };
+      return { idx: idx, offset: null };
+    }
+    function positionAtLineEnd(idx) {
+      var line = lines[idx];
+      if (line.type === "pending" || line.type.indexOf("heading") === 0) return { idx: idx, offset: line.el.textContent.length };
+      return { idx: idx, offset: null };
+    }
+    function textSelectionStepRight(idx, offset) {
+      var line = lines[idx];
+      if (offset !== null) {
+        var len = line.el.textContent.length;
+        if (offset < len) return { idx: idx, offset: offset + 1 };
+      }
+      // Either already at this line's own end, or this line is a
+      // structured atomic whole (offset === null) with nowhere further
+      // to go within it either way — cross into the next line.
+      if (idx >= lines.length - 1) return null;
+      return positionAtLineStart(idx + 1);
+    }
+    function textSelectionStepLeft(idx, offset) {
+      if (offset !== null && offset > 0) return { idx: idx, offset: offset - 1 };
+      if (idx <= 0) return null;
+      return positionAtLineEnd(idx - 1);
+    }
+
+    // Where the current real caret/focus is, as a `{idx, offset}`
+    // position — the starting anchor for a brand-new selection. Mirrors
+    // the Shift+ArrowUp/Down block's own `.closest(".line")._line`
+    // resolution (works for every line type since 2026-12-03's fix
+    // stamped `_line` onto every top-level line container, not just the
+    // ones a narrower selector like resolveMathField() already covered).
+    function currentTextPosition(e) {
+      var el = e.target && e.target.closest ? e.target.closest(".line") : null;
+      var line = el && el._line;
+      if (!line) return null;
+      var idx = indexOf(line);
+      if (idx === -1) return null;
+      if (line.type === "pending" || line.type.indexOf("heading") === 0) {
+        var off = caretOffsetIn(line.el);
+        if (off === null) return null;
+        return { idx: idx, offset: off };
+      }
+      // A structured line (math/matrix/graph/program/text): no partial-
+      // selection concept, the whole line is the atomic starting unit.
+      return { idx: idx, offset: null };
+    }
+
+    // Inserts a brand-new blank pending line at exactly array position
+    // `idx` (as opposed to insertLineBefore()/insertLineAfter(), which
+    // both need an existing LINE OBJECT to anchor to) — needed by
+    // deleteTextSelection() below for the one case where every line the
+    // selection ever touched got removed outright (every end landed on
+    // a structured line, with nothing left to merge into), so there has
+    // to be SOMEWHERE for the join point/typed character to land.
+    function insertPendingLineAtIndex(idx) {
+      if (lines.length === 0) return createPendingLine();
+      if (idx < lines.length) return insertLineBefore(lines[idx]);
+      return insertLineAfter(lines[lines.length - 1]);
+    }
+
+    // Composite clipboard text for Ctrl+C while a sub-line text-range
+    // selection is active — mirrors the existing whole-line multi-select
+    // Ctrl+C override (see the "mod" keydown block's own comment), just
+    // per-position instead of always-whole-line: a partially-covered
+    // pending/heading end contributes only its own covered substring
+    // (plain text, already readable, no LaTeX to convert), while every
+    // fully-covered line (both structured atomic ends and any line
+    // strictly between the two ends) contributes the exact same
+    // lineToDocEntry()+readableLatexText() text the whole-line feature
+    // already produces for it. One array entry per spanned line index,
+    // joined with "\n" — same convention as the whole-line version.
+    function textSelectionClipboardText() {
+      var tr = textSelectionRange();
+      var lo = tr.lo, hi = tr.hi;
+      var parts = [];
+      for (var ci = lo.idx; ci <= hi.idx; ci++) {
+        var cLine = lines[ci];
+        var isLo = ci === lo.idx, isHi = ci === hi.idx;
+        if ((isLo && lo.offset === null) || (isHi && hi.offset === null) || (!isLo && !isHi)) {
+          // Fully covered: a structured atomic end, or a middle line
+          // (always fully covered regardless of type, see
+          // renderTextSelection()'s own comment).
+          var entry = lineToDocEntry(cLine);
+          parts.push(readableLatexText(entry.content));
+          continue;
+        }
+        if (isLo && isHi) {
+          parts.push(cLine.el.textContent.slice(lo.offset, hi.offset));
+        } else if (isLo) {
+          parts.push(cLine.el.textContent.slice(lo.offset));
+        } else {
+          parts.push(cLine.el.textContent.slice(0, hi.offset));
+        }
+      }
+      return parts.join("\n");
+    }
+
+    // Deletes everything the current sub-line text-range selection
+    // covers, then (if `insertCh` is non-null — a single typed
+    // character, as opposed to a plain Backspace/Delete) inserts it at
+    // the resulting join point. Reuses mergeLineIntoPrevious() for the
+    // one case it already covers exactly (both ends are partially-
+    // covered pending/heading lines — "merge what remains" per this
+    // feature's own spec); the other three end-type combinations each
+    // need their own explicit handling, since mergeLineIntoPrevious()
+    // only ever makes sense when there's real pending/heading text on
+    // BOTH sides of the join.
+    function deleteTextSelection(insertCh) {
+      if (!textSelectionActive()) return;
+      var tr = textSelectionRange();
+      var loIdx = tr.lo.idx, loOffset = tr.lo.offset;
+      var hiIdx = tr.hi.idx, hiOffset = tr.hi.offset;
+      // Captured the range into plain locals above, so it's safe to
+      // drop the selection's own state/highlight now, before mutating
+      // the document out from under it.
+      clearTextSelection();
+
+      if (loIdx === hiIdx) {
+        var soleLine = lines[loIdx];
+        if (loOffset === null) {
+          // The ENTIRE selection was one structured line, selected as a
+          // whole atomic unit — remove it outright and leave a blank
+          // pending line in its place to land the join point/typed
+          // character on.
+          removeLine(soleLine);
+          var landing0 = insertPendingLineAtIndex(loIdx);
+          if (insertCh) landing0.el.textContent = insertCh;
+          placeCaretAtOffset(landing0.el, insertCh ? insertCh.length : 0);
+          return;
+        }
+        // A partial range within one single pending/heading line.
+        var fullText = soleLine.el.textContent;
+        soleLine.el.textContent = fullText.slice(0, loOffset) + (insertCh || "") + fullText.slice(hiOffset);
+        placeCaretAtOffset(soleLine.el, loOffset + (insertCh ? insertCh.length : 0));
+        return;
+      }
+
+      var loLine = lines[loIdx];
+      var hiLine = lines[hiIdx];
+      // Every line strictly between the two ends is always fully
+      // covered regardless of type (see renderTextSelection()'s own
+      // comment) — remove them outright. Removing lines[loIdx + 1]
+      // repeatedly is correct here (rather than iterating indices
+      // directly) because each removal shifts every later line down by
+      // one, so "the line right after loLine" keeps meaning the next
+      // one still waiting to be removed until hiLine itself is reached.
+      while (indexOf(hiLine) > loIdx + 1) {
+        removeLine(lines[loIdx + 1]);
+      }
+
+      var loWhole = loOffset === null;
+      var hiWhole = hiOffset === null;
+
+      if (loWhole && hiWhole) {
+        removeLine(hiLine);
+        removeLine(loLine);
+        var landing1 = insertPendingLineAtIndex(loIdx);
+        if (insertCh) landing1.el.textContent = insertCh;
+        placeCaretAtOffset(landing1.el, insertCh ? insertCh.length : 0);
+        return;
+      }
+      if (loWhole) {
+        // lo end: whole structured line, removed outright. hi end:
+        // partial pending/heading — trim away its covered PREFIX
+        // (everything up to hiOffset), keeping only what's after.
+        removeLine(loLine);
+        hiLine.el.textContent = (insertCh || "") + hiLine.el.textContent.slice(hiOffset);
+        placeCaretAtOffset(hiLine.el, insertCh ? insertCh.length : 0);
+        return;
+      }
+      if (hiWhole) {
+        // Mirror of the above: lo end partial, trim away its covered
+        // SUFFIX; hi end whole structured, removed outright.
+        removeLine(hiLine);
+        loLine.el.textContent = loLine.el.textContent.slice(0, loOffset) + (insertCh || "");
+        placeCaretAtOffset(loLine.el, loLine.el.textContent.length);
+        return;
+      }
+      // Both ends are partial pending/heading lines — trim each down to
+      // what survives, then merge what remains exactly as the spec
+      // asks: reuse mergeLineIntoPrevious(). Appending insertCh to
+      // loLine's own text BEFORE merging (rather than after) is what
+      // makes mergeLineIntoPrevious()'s own join-offset calculation
+      // land the caret exactly after the inserted character, for free.
+      loLine.el.textContent = loLine.el.textContent.slice(0, loOffset) + (insertCh || "");
+      hiLine.el.textContent = hiLine.el.textContent.slice(hiOffset);
+      mergeLineIntoPrevious(hiLine);
+    }
+
+    // Enter/Backspace/Delete for a plain contenteditable line — used by
+    // pending lines and (since convertToHeading never replaces the
+    // element, only its class/content) heading lines too.
+    //
+    // Backspace at the absolute START of a non-empty line, and Delete at
+    // the absolute END of one, are Word's own "merge with the adjacent
+    // paragraph" gesture — added 2026-12-07 (this app had NO Delete-key
+    // handling anywhere at all before this; confirmed by grepping the
+    // whole file). Both only perform a REAL text merge when the
+    // adjacent line is ALSO pending/heading (plain text merging into
+    // plain text is unambiguous); when it's a structured line (math/
+    // matrix/graph/program/text), merging plain text into it has no
+    // well-defined meaning — same reasoning onEnter()/onDeleteOutOf()
+    // already apply — so that combination is a deliberate no-op,
+    // EXCEPT the safe degenerate case of the adjacent line being
+    // completely untouched (isLineEmpty()), where removing it loses
+    // nothing.
+    //
+    // An EMPTY line's own Backspace-at-start (this line itself has
+    // nothing typed) keeps its pre-existing, unconditional "remove this
+    // line, land at the end of whatever's above it" behavior — that one
+    // doesn't depend on the previous line's type at all, since there's
+    // no content on THIS side to merge or lose either way.
     function wireLineKeydown(line) {
       line.el.addEventListener("keydown", function (e) {
         if (e.key === "Enter") {
           e.preventDefault();
           onEnter(line);
-        } else if (e.key === "Backspace" && line.el.textContent === "") {
+          return;
+        }
+        if (e.key === "Backspace") {
           var i = indexOf(line);
-          if (i > 0) {
-            e.preventDefault();
-            var prev = lines[i - 1];
-            removeLine(line);
-            focusLine(prev, true);
+          if (line.el.textContent === "") {
+            if (i > 0) {
+              e.preventDefault();
+              var prev = lines[i - 1];
+              removeLine(line);
+              focusLine(prev, true);
+            }
+            return;
+          }
+          if (i > 0 && caretOffsetIn(line.el) === 0) {
+            var prevLine = lines[i - 1];
+            if (prevLine.type === "pending" || prevLine.type.indexOf("heading") === 0) {
+              e.preventDefault();
+              mergeLineIntoPrevious(line);
+            }
+            // else: no well-defined merge into a structured previous
+            // line — deliberate no-op, same as this position already
+            // was before this fix.
+          }
+          return;
+        }
+        if (e.key === "Delete") {
+          var iD = indexOf(line);
+          if (iD < lines.length - 1 && caretOffsetIn(line.el) === line.el.textContent.length) {
+            var next = lines[iD + 1];
+            if (next.type === "pending" || next.type.indexOf("heading") === 0) {
+              e.preventDefault();
+              var joinLen = line.el.textContent.length;
+              line.el.textContent = line.el.textContent + next.el.textContent;
+              removeLine(next);
+              placeCaretAtOffset(line.el, joinLen);
+            } else if (isLineEmpty(next)) {
+              // Can't merge plain text into a structured next line, but
+              // if it's completely untouched there's nothing to lose —
+              // the Delete-side mirror of Backspace already removing an
+              // empty adjacent line.
+              e.preventDefault();
+              removeLine(next);
+            }
+            // else: non-empty structured next line — deliberate no-op.
           }
         }
       });
@@ -8416,6 +10097,65 @@
       pre.setEnd(range.startContainer, range.startOffset);
       return pre.toString().length;
     }
+    // A zero-width space used ONLY as an invisible "anchor" right after
+    // a text segment's own trailing "\n" — see insertTextAtCaretInSegment()
+    // below for why it's needed. Never meaningful content; every reader
+    // of a text segment's raw textContent for anything OTHER than live
+    // in-field editing (export, save/load — see stripTextSegmentMarker()
+    // below) must strip it first.
+    var TEXT_SEGMENT_CARET_MARKER = "​";
+    function stripTextSegmentMarker(text) {
+      return text.split(TEXT_SEGMENT_CARET_MARKER).join("");
+    }
+    // Inserts a literal string at the caret within a plain-prose text
+    // segment — used by wireTextSegmentKeydown() below for Shift+Enter
+    // ("\n", a line break within the segment) and Tab/Shift+Tab ("\t",
+    // a word-processor-style indent). Plain textContent splicing +
+    // placeCaretAtOffset(), not document.execCommand('insertText', ...)
+    // — confirmed live that ".text-segment"'s existing "white-space:
+    // pre-wrap" (see its own CSS comment) renders both a literal "\n"
+    // and a literal "\t" with real, visible line-break/indent width, so
+    // the simpler splice is sufficient and there's no need for the
+    // execCommand fallback the design note allowed for.
+    //
+    // One real gotcha found live, not obvious from the CSS alone: when
+    // the inserted "\n" ends up as the segment's OWN LAST character
+    // (nothing after it — the ordinary "Shift+Enter at the end of what
+    // you've typed so far" case), Chromium's native text-insertion path
+    // — confirmed via a genuine CDP Input.insertText/Input.dispatchKeyEvent
+    // call, not just document.execCommand — silently snaps the very next
+    // keystroke to land BEFORE that newline instead of after it, even
+    // though window.getSelection() correctly reports the caret's own
+    // Range offset as being after it (stable across a render tick/RAF,
+    // confirmed live) — this is the exact same "a trailing <br> needs a
+    // filler node to be reachable" contenteditable quirk every rich-text
+    // editor has always had to work around, just manifesting for a raw
+    // "\n" text character instead of a <br> element (confirmed: a
+    // trailing <br> has the identical bug; a trailing "\t" does NOT —
+    // only a trailing LINE break is affected). The fix is the standard
+    // one: when "\n" would land as the last character, append
+    // TEXT_SEGMENT_CARET_MARKER right after it and leave the caret
+    // sitting BETWEEN the two — now there's real (if invisible) content
+    // after the newline, so Chromium's native insertion correctly lands
+    // new text between the "\n" and the marker instead of snapping back.
+    // A pre-existing marker at the caret (repeated Shift+Enter, or Tab
+    // right after one) is trimmed back out first so it never
+    // accumulates more than one.
+    function insertTextAtCaretInSegment(seg, str) {
+      var offset = caretOffsetIn(seg.el);
+      if (offset === null) offset = seg.el.textContent.length;
+      var text = seg.el.textContent;
+      if (text.charAt(offset) === TEXT_SEGMENT_CARET_MARKER) {
+        text = text.slice(0, offset) + text.slice(offset + 1);
+      }
+      var newText = text.slice(0, offset) + str + text.slice(offset);
+      var newCaretOffset = offset + str.length;
+      if (newCaretOffset === newText.length && newText.slice(-1) === "\n") {
+        newText += TEXT_SEGMENT_CARET_MARKER;
+      }
+      seg.el.textContent = newText;
+      placeCaretAtOffset(seg.el, newCaretOffset);
+    }
     // Plain-contenteditable-line analogue of cursorAtFieldRoot() above
     // (a pending/heading line has no MathQuill field at all, so no
     // __controller to walk): true when the caret is already on the
@@ -8536,6 +10276,20 @@
     // `handlers` option the way createTextMathField() below does).
     function wireTextSegmentKeydown(line, seg) {
       seg.el.addEventListener("keydown", function (e) {
+        // Shift+Enter inserts a literal line break WITHIN this segment
+        // — checked before the plain-Enter case below so it never
+        // falls through to it. Word-processor/chat convention (Enter
+        // submits/moves on, Shift+Enter adds a line break) chosen
+        // deliberately as purely ADDITIVE: plain Enter's own meaning
+        // (finish the whole line, below) is completely untouched —
+        // remapping plain Enter itself would need a brand-new "how do
+        // I ever leave this field via Enter" gesture with no good
+        // answer, which this sidesteps entirely.
+        if (e.key === "Enter" && e.shiftKey) {
+          e.preventDefault();
+          insertTextAtCaretInSegment(seg, "\n");
+          return;
+        }
         // Enter always finishes the WHOLE line (this is a single-line
         // construct, never a multi-paragraph block — see this
         // feature's own scope note) and moves to a new line below,
@@ -8546,16 +10300,20 @@
           onEnter(line);
           return;
         }
+        // Tab/Shift+Tab insert a literal tab character at the caret —
+        // word-processor convention (Tab indents prose, it doesn't
+        // navigate) — replacing the segment-to-segment navigation this
+        // used to do for a plain-prose segment specifically.
+        // ArrowLeft/ArrowRight (below) remain the way to move between
+        // segments and in/out of the whole text-field line, completely
+        // unaffected by this change. An embedded MATH region's own Tab
+        // (createTextMathField(); the document-level "Text-field
+        // embedded math-region keys" block) is ALSO unaffected — it
+        // still navigates between regions, since this change is scoped
+        // to plain-prose segments only, per this feature's own spec.
         if (e.key === "Tab") {
           e.preventDefault();
-          var idx = line.segments.indexOf(seg);
-          if (!e.shiftKey) {
-            if (idx < line.segments.length - 1) focusTextSegment(line.segments[idx + 1], false);
-            else exitTextLineForward(line);
-          } else {
-            if (idx > 0) focusTextSegment(line.segments[idx - 1], true);
-            else exitTextLineBackward(line);
-          }
+          insertTextAtCaretInSegment(seg, "\t");
           return;
         }
         var offset = caretOffsetIn(seg.el);
@@ -8650,16 +10408,24 @@
       }
     }
     // Backspace-when-empty on an embedded math field: removes the whole
-    // region (MathQuill only calls this once the field has nothing left
-    // to delete within it — see this section's header comment for why
-    // that's the right trigger for "actually delete this region," not
-    // merely touching its edge). Re-merges the two now-adjacent text
-    // segments on either side back into one (preserving the
-    // "segments[0] is always text, no two text segments ever sit
-    // adjacent" invariant this whole feature relies on), landing the
-    // caret exactly at the merge point.
+    // region. Re-merges the two now-adjacent text segments on either
+    // side back into one (preserving the "segments[0] is always text,
+    // no two text segments ever sit adjacent" invariant this whole
+    // feature relies on), landing the caret exactly at the merge point.
+    //
+    // Guarded on the field actually being empty — this section's own
+    // former comment claimed MathQuill "only calls this once the field
+    // has nothing left to delete within it," but that's the same false
+    // assumption onDeleteOutOf()/matrixDeleteOutOf()/
+    // onProgramDeleteOutOf() all had to be fixed for 2026-12-07:
+    // deleteOutOf fires whenever the cursor sits at the field's own
+    // left edge, regardless of content further to the right. Without
+    // this check, Backspace at the start of a NON-empty embedded math
+    // region (e.g. "42") silently deleted the whole region instead of
+    // being a no-op.
     function onTextMathDeleteOutOf(line, seg, dir) {
       if (dir !== MQ.L) return;
+      if (seg.field.latex() !== "") return;
       var idx = line.segments.indexOf(seg);
       var prevSeg = line.segments[idx - 1] || null;
       var nextSeg = line.segments[idx + 1] || null;
@@ -9184,7 +10950,37 @@
         // "known rough edges", not a new feature. Same tier as
         // floor/mean/trace/etc. above; checked empirically, neither
         // collides with MathQuill's native autoOperatorNames table.
-        "row", "col"
+        "row", "col",
+        // "continuous probability distributions needing the real Gamma
+        // function" item, stage 1 (Gamma function + its two direct
+        // special cases). Plain literal-substring names, same tier as
+        // floor/mean/trace/etc. above — checked empirically (a
+        // throwaway MathField harness), none of the five collides with
+        // MathQuill's native autoOperatorNames table.
+        "gamma", "gammapdf", "gammacdf", "chi2pdf", "chi2cdf",
+        // "continuous probability distributions needing the real Gamma
+        // function" item, stage 2 (final stage): Student's t/F/Beta.
+        // Plain literal-substring names, same tier as floor/mean/
+        // trace/etc. above — checked empirically (a throwaway MathField
+        // harness), none of the six collides with MathQuill's native
+        // autoOperatorNames table.
+        "tpdf", "tcdf", "fpdf", "fcdf", "betapdf", "betacdf",
+        // "General polynomial root-finding", scoped down to real roots
+        // only within a given interval. Plain literal-substring name,
+        // same tier as floor/mean/trace/etc. above — checked empirically
+        // (a throwaway MathField harness), doesn't collide with
+        // MathQuill's native autoOperatorNames table.
+        "roots",
+        // "vector field plot" item. A plain literal-substring name,
+        // same tier as floor/mean/trace/etc. above — checked
+        // empirically (a throwaway MathField harness), doesn't collide
+        // with MathQuill's native autoOperatorNames table. Not part of
+        // evaluateLatex()'s own grammar at all (see isVectorFieldExpr()/
+        // renderGraph()'s own comments for why) — listed here anyway
+        // since this completion feature serves any field, including a
+        // graph line's own expression field, which is the only place
+        // this name is ever meaningful.
+        "vectorfield"
       );
       return names;
     })();
@@ -9493,6 +11289,49 @@
         if (!selIsExtend && !selIsCopy) clearLineSelection();
       }
 
+      // --- Sub-line text-RANGE selection: eager clear + mutate --------
+      // The character-granularity sibling of the whole-line selection
+      // just above (Alt+Shift+ArrowLeft/Right — see textSelection's own
+      // header comment, up near lineSelection's declaration, for the
+      // full model). Checked here too, right after that block and
+      // still before literally everything else, for the exact same
+      // "err toward clearing eagerly" reasoning — except here, three
+      // whole CATEGORIES of key must not just skip the clear, they have
+      // to be acted on directly, right here, before any per-line-type
+      // handler further down (MathQuill's own deleteOutOf, a matrix
+      // cell's own Backspace, wireLineKeydown()'s own Backspace/Delete,
+      // ...) ever gets a chance to see the keystroke at all:
+      //  - the gesture that extends the selection (Alt+Shift+Left/
+      //    Right itself) — left alone here, handled by its own block
+      //    further down, exactly like Shift+ArrowUp/Down above.
+      //  - Ctrl+C — left alone here too, handled by its own override
+      //    inside the "mod" block further down, same convention as the
+      //    whole-line feature's own Ctrl+C override.
+      //  - Backspace/Delete (deletion only) or any single plain typed
+      //    character (replace-the-selection-with-this) — these are the
+      //    one case genuinely unique to THIS selection model: Word's
+      //    own "typing with a selection active replaces it," which the
+      //    whole-line feature never needed (it's copy-out-only, never
+      //    reconstructs the document). Acted on immediately via
+      //    deleteTextSelection(), never left for anything else to see.
+      if (textSelectionActive()) {
+        var txtIsExtend = e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey &&
+          (e.key === "ArrowLeft" || e.key === "ArrowRight");
+        var txtIsCopy = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey &&
+          (e.key === "c" || e.key === "C");
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Backspace" || e.key === "Delete")) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          deleteTextSelection(null);
+          return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          deleteTextSelection(e.key);
+          return;
+        }
+        if (!txtIsExtend && !txtIsCopy) clearTextSelection();
+      }
+
       // --- F1 help overlay: highest priority in this whole listener ----
       // Checked before every other branch below (including the "mod"
       // Ctrl+S/Ctrl+Q/Ctrl+L block right after this one) so that once
@@ -9668,6 +11507,52 @@
         }
       }
 
+      // --- Sub-line text-RANGE selection: Alt+Shift+ArrowLeft/Right ---
+      // TODO.md/PROGRESS.md, design resolved 2026-12-07. `Alt` was
+      // confirmed completely unused as a positive modifier anywhere
+      // else in this file before this feature (every existing check is
+      // `!e.altKey`) — claims genuinely free keyboard space rather than
+      // overloading the whole-line Shift+ArrowUp/Down gesture just
+      // above, which stays untouched. Same "always extend by one unit
+      // on the very first press too" convention that block already
+      // uses: if there's no active selection yet, the CURRENT caret/
+      // focus position becomes both ends (currentTextPosition()), then
+      // the step below always runs regardless, so a first press never
+      // merely "arms" the gesture without visibly doing anything.
+      //
+      // The actual one-character-or-one-atomic-line step is
+      // textSelectionStepRight()/Left() (declared with the rest of this
+      // feature's editing machinery, near mergeLineIntoPrevious() —
+      // see its own comment for the crossing-into-the-next-line
+      // reasoning, which mirrors the plain ArrowLeft/ArrowRight
+      // boundary-crossing fix shipped the same day). If the step comes
+      // back null (already at the document's absolute start/end),
+      // `focusIdx`/`focusOffset` simply stay where they were — the
+      // same "clamp at the edges" behavior the whole-line block above
+      // gets for free from its own `selNewFocus >= 0 && < lines.length`
+      // check.
+      if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey &&
+          (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        if (!textSelectionActive()) {
+          var txtStart = currentTextPosition(e);
+          if (!txtStart) return;
+          textSelection.anchorIdx = txtStart.idx;
+          textSelection.anchorOffset = txtStart.offset;
+          textSelection.focusIdx = txtStart.idx;
+          textSelection.focusOffset = txtStart.offset;
+        }
+        e.preventDefault(); e.stopImmediatePropagation();
+        var txtStep = e.key === "ArrowRight"
+          ? textSelectionStepRight(textSelection.focusIdx, textSelection.focusOffset)
+          : textSelectionStepLeft(textSelection.focusIdx, textSelection.focusOffset);
+        if (txtStep) {
+          textSelection.focusIdx = txtStep.idx;
+          textSelection.focusOffset = txtStep.offset;
+        }
+        renderTextSelection();
+        return;
+      }
+
       // --- PageUp / PageDown: scroll ~one screenful, refocus nearest line
       // TODO.md's "PageUp/PageDown don't do anything useful" item
       // (manager design pass 2026-12-04). There is no custom scroll
@@ -9818,6 +11703,22 @@
           window.location.href = "livesheet:copy";
           return;
         }
+        // Same override, same underlying "livesheet:copy" navigation
+        // trick, for the sub-line text-RANGE selection instead — see
+        // textSelectionClipboardText() (declared near
+        // mergeLineIntoPrevious()) for how it builds the composite
+        // text (partial substrings for the two partially-covered
+        // pending/heading ends, the same whole-line readable text as
+        // above for every fully-covered line in between). Mutually
+        // exclusive with the lineSelectionCount() branch just above by
+        // construction — the two features' own eager-clear checks
+        // (further up this listener) never let both be active at once.
+        if ((e.key === "c" || e.key === "C") && textSelectionActive()) {
+          e.preventDefault(); e.stopImmediatePropagation();
+          window.__pendingClipboardText = textSelectionClipboardText();
+          window.location.href = "livesheet:copy";
+          return;
+        }
       }
 
       // --- Greek letters: Ctrl+<letter> / Ctrl+Shift+<letter> ---------
@@ -9941,6 +11842,30 @@
           var headingLevel = e.code === "Digit1" ? 1 : e.code === "Digit2" ? 2 : 3;
           convertToHeading(headingPendingLine, headingLevel);
         }
+        return;
+      }
+
+      // --- Text-field shortcut: Ctrl+Shift+4 ---------------------------
+      // Layout-independent direct keybinding for the F2 menu's own
+      // "line-text" action (case "line-text": f2NewLine(convertToText);
+      // — see the #f2-panel dispatch table above) rather than a typed-
+      // character trigger (there's no sensible "#"-style character to
+      // reuse for a text field the way "# "/"[ "/"@" work for heading/
+      // matrix/graph — "\"" is already the typed trigger, but only on a
+      // fresh pending line). Unlike the Ctrl+Shift+1/2/3 heading block
+      // just above, this one has NO "only an untouched pending line"
+      // precondition — f2NewLine() already does the right general
+      // thing regardless of context (a brand-new line right after
+      // whatever's currently focused, or a fresh one if nothing is),
+      // so Ctrl+Shift+4 works from anywhere, exactly like the F2 button
+      // itself does. Matched on e.code's physical Digit4, not e.key,
+      // for the same layout-independence reason the Ctrl+Shift+1/2/3
+      // block documents in its own comment above. Unconditional
+      // preventDefault()/stopImmediatePropagation() — Ctrl+Shift+4 has
+      // no Chromium default this app would ever want to fall back to.
+      if (mod && e.shiftKey && !e.altKey && e.code === "Digit4") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        f2NewLine(convertToText);
         return;
       }
 
@@ -10213,6 +12138,35 @@
           onProgramMoveOutOf(pf.progLine, pf.stmt, pf.role, e.shiftKey ? MQ.L : MQ.R);
           return;
         }
+        // --- ArrowUp/ArrowDown on a program field -------------------
+        // The same "only at the field's true edge, step to the adjacent
+        // notebook line" convention a plain math/graph line's own field
+        // already gets (see the hostLine block further below —
+        // cursorAtFieldRoot() is the exact same check), scoped to the
+        // program's own FIRST/LAST field in reading order so interior
+        // statements' Up/Down stays internal program navigation
+        // (unclaimed here, same as before this fix — Tab/Left/Right
+        // already cover moving between statements). Confirmed missing
+        // entirely before this fix: no ArrowUp/ArrowDown handling
+        // existed anywhere for a program field, so pressing either
+        // inside one was a complete no-op regardless of position.
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
+            !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+            cursorAtFieldRoot(pf.field)) {
+          var pfList = programFieldList(pf.progLine);
+          var pfIdx = programFieldIndex(pf.progLine, pf.stmt, pf.role);
+          var pfLineIdx = indexOf(pf.progLine);
+          if (e.key === "ArrowUp" && pfIdx === 0 && pfLineIdx > 0) {
+            e.preventDefault(); e.stopImmediatePropagation();
+            focusLine(lines[pfLineIdx - 1], true);
+            return;
+          }
+          if (e.key === "ArrowDown" && pfIdx === pfList.length - 1 && pfLineIdx < lines.length - 1) {
+            e.preventDefault(); e.stopImmediatePropagation();
+            focusLine(lines[pfLineIdx + 1]);
+            return;
+          }
+        }
         if (e.key === ":" && pf.stmt.kind === "assign" && pf.role === "expr") {
           e.preventDefault(); e.stopImmediatePropagation();
           pf.field.cmd("\\leftarrow");
@@ -10391,6 +12345,42 @@
         }
       }
 
+      // --- ArrowLeft / ArrowRight on a plain pending or heading line ---
+      // The same boundary-crossing convention onMoveOutOf()/
+      // matrixMoveOutOf()/onProgramMoveOutOf() already give every
+      // MathQuill-based line type (Left at the absolute start steps
+      // into the end of the previous line, Right at the absolute end
+      // steps into the start of the next one) — confirmed missing
+      // entirely for pending/heading lines (grepping the whole file for
+      // "ArrowLeft"/"ArrowRight" before this fix only found the
+      // text-field embedded-segment case, nothing for a plain line):
+      // pressing Left at a pending/heading line's own offset 0 (with a
+      // previous line existing) was a complete no-op, since each line
+      // is its own separate contentEditable island with no earlier
+      // sibling for the browser's native Left to reach into. Only the
+      // bare key is claimed here (no modifiers — Shift+Arrow is the
+      // multi-line-selection gesture, handled far above this listener,
+      // and Ctrl+Arrow is the browser's own word-jump, left untouched).
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+          !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        var hNavLineEl = e.target.closest ? e.target.closest(".line") : null;
+        var hNavLine = hNavLineEl && hNavLineEl._line;
+        if (hNavLine && (hNavLine.type === "pending" || hNavLine.type.indexOf("heading-") === 0)) {
+          var hNavIdx = indexOf(hNavLine);
+          var hOffset = caretOffsetIn(hNavLine.el);
+          if (e.key === "ArrowLeft" && hOffset === 0 && hNavIdx > 0) {
+            e.preventDefault(); e.stopImmediatePropagation();
+            focusLine(lines[hNavIdx - 1], true);
+            return;
+          }
+          if (e.key === "ArrowRight" && hOffset === hNavLine.el.textContent.length && hNavIdx < lines.length - 1) {
+            e.preventDefault(); e.stopImmediatePropagation();
+            focusLine(lines[hNavIdx + 1]);
+            return;
+          }
+        }
+      }
+
       // A graph's own expression field gets the same construct shortcuts
       // (sqrt, nth root, ranges, sum/product...) as a regular math line,
       // but not "=" — there's no single result to evaluate-and-append to,
@@ -10544,7 +12534,11 @@
       // wrapping rather than some notebook.html-only convention.
       if (line.type === "text") {
         var textParts = line.segments.map(function (seg) {
-          return seg.type === "math" ? "\\(" + seg.field.latex() + "\\)" : seg.el.textContent;
+          // stripTextSegmentMarker(): drops the invisible caret-anchor
+          // character Shift+Enter can leave right after a trailing
+          // "\n" — see insertTextAtCaretInSegment()'s own comment; it's
+          // never real content, so it must never leak into export.
+          return seg.type === "math" ? "\\(" + seg.field.latex() + "\\)" : stripTextSegmentMarker(seg.el.textContent);
         });
         return { type: "text", content: textParts.join("") };
       }
@@ -10913,7 +12907,10 @@
         return {
           type: "text",
           segments: line.segments.map(function (seg) {
-            return seg.type === "math" ? { type: "math", latex: seg.field.latex() } : { type: "text", text: seg.el.textContent };
+            // stripTextSegmentMarker(): see lineToDocEntry()'s own
+            // identical comment above — never real content, must never
+            // round-trip into the saved JSON.
+            return seg.type === "math" ? { type: "math", latex: seg.field.latex() } : { type: "text", text: stripTextSegmentMarker(seg.el.textContent) };
           })
         };
       }

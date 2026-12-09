@@ -37,13 +37,13 @@ void Backend::setLastDocumentPath(const QString &path) {
 // Plain file write, no transformation — see backend.h's own comment on why
 // this deliberately doesn't go through parseDocument()/blocksToLatex() the
 // way exportLatex()/exportPdf() below do.
-bool Backend::saveDocument(const QString &json, const QString &path) const {
+QString Backend::saveDocument(const QString &json, const QString &path) const {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return false;
+        return tr("Could not write to %1: %2").arg(path, file.errorString());
     QTextStream out(&file);
     out << json;
-    return true;
+    return QString();
 }
 
 // Plain file read, no parsing — notebook.html's loadDocumentFromJson()
@@ -128,7 +128,7 @@ QString Backend::blocksToLatex(const QVector<Block> &blocks) {
 bool Backend::exportLatex(const QString &documentJson, const QString &path) {
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        emit exportFinished(false, "Could not write " + path);
+        emit exportFinished(false, tr("Could not write to %1: %2").arg(path, file.errorString()));
         return false;
     }
     QTextStream out(&file);
@@ -152,7 +152,7 @@ bool Backend::exportPdf(const QString &documentJson, const QString &path) {
 
     QFile file(texPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        emit exportFinished(false, "Could not write " + texPath);
+        emit exportFinished(false, tr("Could not write to %1: %2").arg(texPath, file.errorString()));
         return false;
     }
     QTextStream out(&file);

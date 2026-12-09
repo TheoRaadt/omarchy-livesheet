@@ -136,15 +136,12 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
 
 ## Open
 
-- **Physical units — SI-prefix composition, shipped 2026-11-30 (see
-  `PROGRESS.md`).** `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now
-  compose with almost any existing unit (`kN`, `kPa`, `MHz`, `ns`,
-  `uF`/`µF`, ...), fixing the `kN` gap the user hit live. Only the
-  always-out-of-scope items below remain:
-  - Composing a prefix with `\Omega` (`k\Omega`, kiloohm) — Ω is a
-    Greek-command token, not a plain ASCII letter, and needs different
-    matching than every other base; deliberately deferred, not
-    silently handled.
+- **Physical units — SI-prefix composition, shipped 2026-11-30, Ω
+  composition shipped 2026-12-06 (see `PROGRESS.md`).**
+  `n`/`u`-or-`\mu`/`m`/`c`/`k`/`M`/`G` now compose with almost any
+  existing unit (`kN`, `kPa`, `MHz`, `ns`, `uF`/`µF`, `kΩ`, `µΩ`, ...),
+  fixing the `kN` gap the user hit live. Only the always-out-of-scope
+  items below remain:
   - Stacking two prefixes (`kkg`, `Mkm`) isn't SI-valid and isn't
     guarded against — it just computes a well-defined, if nonsensical,
     number, consistent with how this app treats other unusual-but-
@@ -156,29 +153,13 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
   `PROGRESS.md`).** `mean`/`median`/`mode`/`min`/`max`/`range`/
   `variance`/`stdev`/`quantile`/`percentile`/`skewness`/`kurtosis`/
   postfix `n!`/`choose`/`permute`/`covariance`/`correlation` (phases 1-2,
-  shipped 2026-11-29), and `normpdf(x)`/`normcdf(x)` for the STANDARD
+  shipped 2026-11-29), `normpdf(x)`/`normcdf(x)` for the STANDARD
   normal distribution (phase 3, shipped 2026-11-29 — exact closed form
   for `normpdf`, the Abramowitz & Stegun 7.1.26 public-domain `erf`
-  approximation for `normcdf`). Only the items below (never phased —
-  explicitly bigger, standalone features) remain:
-    - Continuous probability distributions needing the real Gamma
-      function (chi-squared, Student's t, F, Beta, Gamma distributions)
-      — the Gamma function itself has a well-established public-domain
-      numerical approximation (the Lanczos approximation, published by
-      Cornelius Lanczos in a 1964 SIAM J. Numer. Anal. paper — the
-      *formula/coefficients* are the reusable public artifact here, not
-      any particular MIT-licensed npm package implementing it; several
-      exist — `gamma.js`, `@qubyte/gamma`, `mathjs`'s `lgamma` — but per
-      this project's IP policy, write the coefficients fresh from the
-      published formula, don't copy any of those files), but that's a
-      whole new category of special-function machinery this project
-      has no precedent for — a standalone design decision, not a
-      drive-by addition to a stats phase.
-    - A general `normcdf(x, mu, sigma)` taking distribution parameters
-      (rather than requiring the caller to pre-standardize `z`
-      themselves) was left as an easy, still-unstarted follow-on to the
-      standard-normal form shipped above — not done, not required by
-      the item above.
+  approximation for `normcdf`), and the general `normcdf(x, mu, sigma)`
+  follow-on (shipped 2026-12-06 — `normpdf` stays standard-normal-only).
+  Only the items below (never phased — explicitly bigger, standalone
+  features) remain:
     - `sum(A)` — shipped 2026-11-29, a genuine gap in the original
       Phase 1/2 scoping (the user caught it live: `c:=[a,b]` then
       `sum(c)=` silently parsed as the undefined variables `s*u*m`
@@ -186,14 +167,67 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
       all). Same single-collection shape as `mean`/`median`; unlike
       every sibling stat function, `sum([])` returns `0` rather than
       throwing (the fold identity, a deliberate, documented exception).
-    - Hypothesis testing (t-tests, p-values, confidence intervals),
-      random number generation (livesheet's evaluator has no concept of
-      randomness/non-determinism anywhere today — a real product
-      decision, not an implementation detail), and histograms/frequency
-      tables (a *display* feature, not a scalar-returning function —
-      doesn't fit this project's existing "function call returns a
-      value" shape at all) are all out of scope, not silently assumed
-      in by any of the above.
+    - Hypothesis testing (t-tests, p-values, confidence intervals) is
+      out of scope, not silently assumed in by any of the above.
+    - **Random number generation — scoped (not built) 2026-12-06,
+      research below; still needs the user's own call on (a)/(b)/(c).**
+      Confirmed `Math.random()` is used NOWHERE in `src/notebook.html`
+      today — genuinely zero precedent. The worry TODO.md used to name
+      ("a real product decision, not an implementation detail") turned
+      out to mostly dissolve on inspection: this app has NO live-
+      recalculation/dependency-graph model at all — a `"="` result is
+      computed ONCE, on demand, exactly when `"="` is typed (`insertChar()`'s
+      `ch === "="` branch), and editing the field that produced it only
+      clears the stale result widget (see the `edit:` handler's own
+      comment on this) rather than recomputing anything — recomputation
+      only happens if the user deletes and retypes `"="` on that exact
+      line. So a `rand()` result would behave exactly like every other
+      `"="` result already does (frozen until manually re-triggered on
+      that line) — no new "a value silently changes when something
+      unrelated elsewhere gets edited" risk gets introduced. What's left
+      is genuinely the user's call, not an implementation detail:
+      (a) seeded (reproducible) vs. plain unseeded `Math.random()` — a
+      seed needs somewhere to live (`evaluateLatex()` is a pure function
+      of `vars`/`funcs` today, no persistent/mutable state between
+      calls exists to hang a seed on, so this isn't free); (b) function
+      surface — `rand()` (uniform 0..1, Mathcad's own convention) vs.
+      `random(a,b)` (uniform over a range) vs. both, and whether
+      distribution-shaped generators (`randnorm(mu,sigma)`, now that the
+      Gamma-family distributions exist) belong in the same pass or are
+      their own later decision; (c) `rand()` would be this evaluator's
+      first deliberately IMPURE builtin — every broadcast/range mechanic
+      elsewhere assumes calling the same function on the same input
+      twice gives the same answer, so calling `rand()` where a range
+      broadcasts needs an explicit decision (N independent draws, almost
+      certainly the only sensible reading, not one draw stamped across
+      every element) rather than silently inheriting `broadcastUnary()`'s
+      existing assumptions.
+    - **Histograms/frequency tables — scoped (not built) 2026-12-06,
+      research below; still needs the user's own call on (a)/(b)/(c).**
+      Confirmed by reading `renderGraph()` (the existing "graph" line
+      type's renderer): its whole model is "sample a continuous scalar
+      FUNCTION y=f(x) over a fixed domain, connect the points" — it has
+      no concept of taking a raw COLLECTION of data values and bucketing
+      it; there's no "x" to sweep over at all for a histogram. So this
+      can't be bolted onto the graph line type's existing sampling loop,
+      but it's not obviously a *new line type* either (this project's
+      architecture names a specific closed list — pending/heading/math/
+      matrix/graph/program — see CLAUDE.md's own "Frontend" description):
+      `renderGraph()` already has a `detectGraphMode()` that branches
+      between 2D/3D based on the typed expression's own shape, and that
+      same branch point could plausibly grow a third histogram mode
+      (detect "this expression is collection-valued, not a function of
+      x" and bucket-and-bar instead of sample-and-curve) reusing the
+      graph line's existing UI chrome (field, label area, SVG canvas)
+      — a real, concrete alternative to a wholly new line type that
+      TODO.md's old one-line "doesn't fit this shape" phrasing left
+      unexplored. Open for the user: (a) new mode of the existing graph
+      line type vs. a genuinely new (sixth) line type; (b) bin-count
+      convention (fixed count, Sturges' rule, or a user-supplied second
+      argument); (c) whether it needs its own named trigger syntax at
+      all, or whether `detectGraphMode()` can infer "this is a histogram"
+      from the expression shape alone, the same way it already infers
+      2D-vs-3D with no separate syntax today.
 
 - **Common CAS functions from Mathcad/Maple/Wolfram — both phases
   shipped 2026-11-29 (see `PROGRESS.md`).** `floor`/`ceil`/`round`/
@@ -211,22 +245,80 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
     functions, curve fitting/regression, full differential-equation
     solvers, string functions, date/time functions, complex numbers
     (already excluded project-wide — see `matchIdentifierAt()`'s own
-    note on deliberately excluding `i`/`j`), symbolic limits and Taylor
-    series (both would be substantial new additions to the existing
-    `differentiate()`/`integrate()` tree-based symbolic engine — a
-    limit evaluator needs indeterminate-form handling (L'Hopital's
-    rule etc.), a series expansion needs repeated-derivative
-    bookkeping; both are real, interesting future features but belong
-    in their own dedicated design pass, not folded into this one),
-    general polynomial root-finding beyond the single-equation
-    Newton's-method `solve(expr,x)` already has (finding ALL roots of
-    a polynomial is a different, harder problem — Durand-Kerner, a
-    companion-matrix-eigenvalue approach, etc. — and would anyway
-    depend on `eigenvals` above existing first for the cleanest
-    approach), and matching Maple's/Mathematica's full general-purpose
-    symbolic-simplification engines (those ARE the deep, decades-built
-    core of those specific products — not a gap to close, a different
-    scale of product entirely).
+    note on deliberately excluding `i`/`j`), and matching Maple's/
+    Mathematica's full general-purpose symbolic-simplification engines
+    (those ARE the deep, decades-built core of those specific products
+    — not a gap to close, a different scale of product entirely).
+  - **Symbolic limits and Taylor series — scoped (not built)
+    2026-12-06, research below; still needs the user's own call on the
+    ordering question at the end.** Read `differentiate()`/
+    `integrate()`/`simplifyTree()`/`treeToLatex()` directly (~line
+    5680-6050): the symbolic engine is a small, deliberately-narrow
+    hand-rolled tree walker — `differentiate()` only knows
+    `sin`/`cos`/`tan`/`exp`/`ln`/`log` (nothing from this project's own
+    newer builtins — no `asin`/`sinh`, no `gamma`/`normcdf`/any stat
+    function — has a differentiation rule at all); `integrate()` is
+    narrower still (`sin`/`cos`/`exp` only, explicitly rejects
+    `tan`/`ln`/`log`, and only for a strictly LINEAR composition
+    `a*x+b`, not a general one). `limit(expr, x, a)`'s mechanically
+    easy 90% (a limit that isn't indeterminate at the point) needs ZERO
+    new symbolic machinery — it's just "substitute `x=a` into the
+    EXISTING numeric `evaluateLatex()`". The genuinely "substantial"
+    10% is specifically the INDETERMINATE-form cases (`0/0`, `∞/∞`,
+    `0·∞`, `∞-∞`, `1^∞`, `0^0`) needing real new work: detecting that a
+    substitution actually landed on an indeterminate form (not just
+    "evaluation threw" — `0/0` may come back as a JS exception, `NaN`,
+    or `Infinity` depending on the expression's exact shape, and
+    telling those apart from a genuine "limit does not exist" needs
+    deliberate design, not an assumption), then repeatedly
+    differentiating numerator/denominator via the EXISTING
+    `differentiate()` and retrying (L'Hopital), bounded by an iteration
+    cap — a one-sided (`x→a⁻`/`x→a⁺`) limit isn't naturally expressible
+    in a single `limit(expr,x,a)` call shape either; reporting a
+    two-sided mismatch as a clear "limit does not exist" error (this
+    project's existing visible-error-feedback convention) is the
+    natural choice there, not a real fork. `series(expr, x, a, n)`
+    (Taylor series, degree `n`, around `x=a`) is actually the MORE
+    mechanically straightforward of the two — no indeterminate-form
+    problem at all, just `n` repeated calls to the EXISTING
+    `differentiate()`, each evaluated at `x=a` (the same already-solved
+    substitution the easy limit case needs), assembled into
+    `Σ f⁽ᵏ⁾(a)/k! · (x-a)^k` as a new tree and rendered via the
+    EXISTING `treeToLatex()`. Its own real limitation: since
+    `differentiate()` only covers `sin`/`cos`/`tan`/`exp`/`ln`/`log`,
+    `series()` would throw "don't know how to differentiate X" on
+    anything built from this evaluator's own newer function vocabulary
+    — worth stating as an honest limitation up front, not discovered
+    as a surprise mid-build. Real decision for the user: build
+    `limit`/`series` as thin layers on `differentiate()` exactly as
+    narrow as it is today (same honest "small function vocabulary"
+    limitation this project already has, just inherited rather than
+    worsened) vs. first broadening `differentiate()` itself to cover
+    more of this evaluator's growing builtin list before building
+    `limit`/`series` on top of a wider base — a real ordering decision,
+    not an implementation detail.
+  - **General polynomial root-finding — the real-roots-only version
+    shipped 2026-12-06 as `roots(expr,x,a,b)` (see `PROGRESS.md`); the
+    FULL general (complex-inclusive) version remains explicitly out of
+    scope.** `roots(expr,x,a,b)` finds every REAL root of `expr` (as a
+    function of `x`, the same generality `solve(expr,x)` already has —
+    any expression, not literally restricted to polynomials) within the
+    closed interval `[a,b]`, via sign-change bracketing across
+    `ROOTS_SAMPLES=2000` evenly-spaced samples + bisection refinement
+    (not Newton's method — a verified sign-change bracket is bisection's
+    own ideal case). This stays entirely real-valued and needed no new
+    numeric machinery beyond what `solve(expr,x)`'s own `newtonSolve()`
+    already established as a pattern. The full general version — finding
+    EVERY root, including complex ones, of an arbitrary polynomial —
+    remains blocked behind a bigger, project-wide decision than this
+    scoped-down version needed: both plausible algorithms for it
+    (Durand-Kerner directly, or a general QR-based eigenvalue solver via
+    a polynomial's non-symmetric companion matrix, since the existing
+    `eigenvalsOf()` only supports symmetric matrices) inherently operate
+    in the complex plane, which collides with this project's own
+    deliberate, project-wide complex-number exclusion. Lifting that
+    exclusion entirely is a separate, much bigger decision than anything
+    `roots(expr,x,a,b)` itself needed, and remains unmade.
 
 ## Known rough edges (not queued, revisit only if real use asks for them)
 
