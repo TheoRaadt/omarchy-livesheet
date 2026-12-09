@@ -416,6 +416,63 @@
     stroke-width: 1.5;
     stroke-opacity: 0.85;
   }
+  /* An image line (user-requested feature, 2026-12-09): an atomic,
+     non-editable line holding one embedded <img> — inserted via
+     clipboard paste or the Ctrl+Shift+5 file-picker shortcut (see the
+     "paste" listener and imageFileInput's own "change" listener,
+     further below near resolveMathField()). tabindex="-1" (set
+     in JS, convertToImage()) is what makes the container itself a
+     real keydown/focus target, the same "programmatically focusable,
+     never a tab stop" convention #f2-panel already uses — there's no
+     MathQuill field or contenteditable region here at all, so without
+     it Backspace/Delete/arrow-key handling (wireImageLineKeydown())
+     would have nothing to attach to. max-width/max-height on the
+     <img> itself (not the line) is the actual "don't blow out the
+     layout" constraint the manager's spec asked for: #notebook's own
+     max-width (820px) already caps it horizontally in the common
+     case, but a directly-pasted huge image could still be taller than
+     the viewport without the max-height cap. The focus outline reuses
+     --selection-bg (the same tint .line-selected/.text-range-selected-
+     line already use) rather than inventing a new color, since this
+     is the same "this line is the current thing" signal, just via
+     keyboard focus instead of a multi-line selection. */
+  .line.image-line {
+    display: block;
+  }
+  .line.image-line img {
+    display: block;
+    max-width: 100%;
+    max-height: 70vh;
+    border-radius: 4px;
+  }
+  .line.image-line:focus {
+    outline: none;
+    background: var(--selection-bg, rgba(255, 255, 255, 0.12));
+    border-radius: 4px;
+  }
+  /* A transient, auto-dismissing notice (showTransientNotice() in the
+     script below) — used only for the image feature's "unsupported
+     format" rejection message so far, but deliberately generic (not
+     named after images) in case something else ever needs a brief,
+     non-blocking, non-crashing "this didn't work, here's why" signal
+     that isn't tied to any one line the way appendErrorResult() is.
+     Reuses --error/--bg/--ink exactly like .result-error/#notebook
+     already do, rather than inventing new colors. */
+  .transient-notice {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--bg, #0e0e10);
+    color: var(--error, #ff6b6b);
+    border: 1px solid var(--error, #ff6b6b);
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-family: -apple-system, "Segoe UI", sans-serif;
+    font-size: 0.9em;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+    z-index: 3000;
+  }
   /* A text-field line (Mathcad's text-region convention — see
      convertToText()) is plain prose with any number of live, embedded
      MathQuill fields interspersed in it. Modeled as a flex-wrap row of
@@ -692,6 +749,15 @@
 </head>
 <body>
   <div id="notebook"></div>
+  <!-- Hidden file-picker input for the Ctrl+Shift+5 image-insertion
+       shortcut (user-requested feature, 2026-12-09) — clicked
+       programmatically from JS, never shown itself; its "accept"
+       attribute matches the exact three supported MIME types
+       (IMAGE_MIME_TYPES in the script below is still the real,
+       authoritative check — a user can bypass a file picker's own
+       "accept" filter via an OS file-type dropdown, so this is a UX
+       hint, not the actual validation). -->
+  <input type="file" id="image-file-input" accept="image/png,image/jpeg,image/gif" hidden>
   <!-- F1 help overlay — a compact cheat sheet mirroring README's own
        Shortcuts/Greek-letter tables, not its prose. Hand-written here
        (no build step in this project, see CLAUDE.md) and toggled by
@@ -715,6 +781,7 @@
         <tr><td><code>@</code></td><td>X-Y graph (auto-detects a 3D surface)</td></tr>
         <tr><td><code>{</code></td><td>Program block</td></tr>
         <tr><td><code>"</code> / <code>Ctrl+Shift+4</code></td><td>Text field (plain prose, with live embedded math regions) — the <code>Ctrl+Shift+4</code> form works from anywhere, not just an empty line</td></tr>
+        <tr><td>Paste, or <code>Ctrl+Shift+5</code></td><td>Image (PNG/JPEG/GIF only) — both forms work from anywhere, inserting right after whichever line is focused</td></tr>
       </table>
 
       <h3>Math fields</h3>
@@ -833,6 +900,17 @@
         <tr><td>Arrows</td><td>Move between text and math regions, and in/out of the line — unaffected by Tab's prose-indent behavior</td></tr>
         <tr><td><code>Backspace</code></td><td>At a math region's edge, steps into it first — a second Backspace (once it's empty) removes it</td></tr>
         <tr><td><code>Enter</code></td><td>Finish the text field, start a new line below it (<code>Shift+Enter</code> inside prose inserts a line break instead, above)</td></tr>
+      </table>
+
+      <h3>Images</h3>
+      <table>
+        <tr><td>Paste a PNG/JPEG/GIF</td><td>Inserts it as a new line right after whichever line is focused — plain text paste is unaffected</td></tr>
+        <tr><td><code>Ctrl+Shift+5</code></td><td>Open a file picker instead; works from anywhere, same insertion rule as paste</td></tr>
+        <tr><td>Any other format (SVG, BMP, WebP, ...)</td><td>Rejected with a brief on-screen notice — nothing is inserted</td></tr>
+        <tr><td><em>(an image line)</em></td><td>Atomic and non-editable — no caret, no partial content</td></tr>
+        <tr><td><code>Backspace</code> / <code>Delete</code></td><td>Removes the whole image line when it's the one focused</td></tr>
+        <tr><td>Arrows / <code>Enter</code></td><td>Move focus to the line before/after, or insert a new line below it</td></tr>
+        <tr><td>Save/load, export</td><td>Embedded directly in the save file (base64, for portability) and included in PDF/LaTeX export</td></tr>
       </table>
 
       <h3>Greek letters — lowercase (<code>Ctrl+&lt;letter&gt;</code>)</h3>
@@ -1386,6 +1464,17 @@
       else if (line.type === "text") {
         focusTextSegment(line.segments[toEnd ? line.segments.length - 1 : 0], toEnd);
       }
+      // An image line (user-requested feature, 2026-12-09): a single
+      // atomic, non-editable unit with no caret/partial-content
+      // concept at all (see cursorAtLineLeftEdge()/isLineEmpty()'s own
+      // comments) — `toEnd` is simply irrelevant here, unlike the
+      // generic placeCaretAtEnd()-vs-plain-focus() fallback below,
+      // which assumes `line.el` is a text-bearing contenteditable
+      // element. Just moves keyboard focus onto the line's own
+      // container (tabindex="-1", set in convertToImage()), which is
+      // what wireImageLineKeydown()'s own Backspace/Delete/arrow
+      // handling then attaches to.
+      else if (line.type === "image") line.el.focus();
       else if (toEnd) placeCaretAtEnd(line.el);
       else line.el.focus();
     }
@@ -1448,6 +1537,12 @@
       if (line.type === "pending" || line.type.indexOf("heading") === 0) {
         return caretOffsetIn(line.el) === 0;
       }
+      // An image line has no caret/partial-content concept at all (see
+      // convertToImage()'s own comment) — explicit here rather than
+      // just relying on the catch-all `return false` below, per this
+      // file's own "every line.type dispatcher needs an explicit case"
+      // convention, even though the behavior is identical either way.
+      if (line.type === "image") return false;
       return false;
     }
 
@@ -1598,6 +1693,13 @@
       if (line.type === "math" || line.type === "graph") return line.mathField.latex() === "";
       if (line.type === "matrix") return line.rows.length === 1 && line.rows[0].length === 1 && line.rows[0][0].latex() === "";
       if (line.type === "text") return isTextLineEmpty(line);
+      // An image line is never reported empty here — same reasoning
+      // as the program-block case just above: there's no way to
+      // "empty out" an image line short of removing it outright (it
+      // always holds a real image once convertToImage() creates it),
+      // so a line that still exists as type "image" always has real
+      // content by construction.
+      if (line.type === "image") return false;
       return false;
     }
 
@@ -1666,6 +1768,13 @@
       line.el.className = "line " + cls;
       line.el.textContent = "";
       line.type = "heading-" + level;
+      // A heading reuses the same contentEditable div a pending line
+      // already had — createPendingLine() sets spellcheck=false there
+      // (undecided content, could still become math/matrix/etc.), but a
+      // heading is always prose, so this flips it on explicitly rather
+      // than leaving it stuck at whatever the pending state happened to
+      // set.
+      line.el.spellcheck = true;
       placeCaretAtEnd(line.el);
     }
 
@@ -9617,6 +9726,185 @@
       mathField.focus();
     }
 
+    // --- Image lines (user-requested feature, 2026-12-09): "insert
+    // pictures" via clipboard paste or a file-picker shortcut. Exactly
+    // three supported formats, nothing else — anything else (SVG,
+    // BMP, WebP, ...) is rejected with a visible, non-crashing
+    // showTransientNotice() message rather than silently doing
+    // nothing or inserting a broken image. The resolved product
+    // decisions (manager sign-off, not guessed): paste AND a file-
+    // picker dialog, images embedded directly in the save-file JSON
+    // as base64 (not referenced by path) for portability, and an
+    // inserted image also has to appear in PDF/LaTeX export — the
+    // `backend` agent handles that side against lineToDocEntry()'s
+    // own {type:"image", content, mime} shape below, agreed ahead of
+    // time so neither side has to guess the other's.
+    //
+    // An image line is a genuinely atomic, non-editable whole-line
+    // unit — no caret/partial-content concept at all, the same way a
+    // matrix/graph/program/text line is already treated at ITS OWN
+    // outer boundary (see cursorAtLineLeftEdge()/isLineEmpty()'s own
+    // explicit "image" cases, both false/never-empty): Backspace/
+    // Delete/Enter/arrow keys either act on the WHOLE line or are a
+    // no-op, never something partial. There is no MathQuill field and
+    // no contenteditable region anywhere in it, so none of the
+    // existing per-field keyboard machinery (resolveMathField(),
+    // wireLineKeydown(), MathQuill's own handlers) has anything to
+    // attach to — wireImageLineKeydown() below is this feature's own,
+    // separate keydown listener, attached directly to the line's own
+    // container (made a real focus/keydown target via tabindex="-1",
+    // the same "programmatically focusable, never a tab stop"
+    // convention #f2-panel already uses).
+    var IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/gif"];
+
+    // Turns a still-"pending" line into an image line showing the
+    // given mime+base64 pair — the one place that knows how to build
+    // an image line's DOM, mirroring convertToGraph()'s own "replace
+    // line.el with a new top-level container, stamp _line on it"
+    // pattern immediately above. `data` is the base64 payload WITHOUT
+    // the "data:" URL prefix, exactly as both the save format
+    // (lineToSaveEntry()/applySavedLineEntry()) and the export format
+    // (lineToDocEntry()) store it — the <img> tag's own "src" is the
+    // only place the "data:" prefix actually gets reconstructed.
+    function convertToImage(line, mime, data) {
+      var container = document.createElement("div");
+      container.className = "line image-line";
+      container.tabIndex = -1;
+      line.el.replaceWith(container);
+      line.el = container;
+      container._line = line;
+      line.type = "image";
+      line.mime = mime;
+      line.data = data;
+
+      var img = document.createElement("img");
+      img.src = "data:" + mime + ";base64," + data;
+      img.alt = "inserted image";
+      container.appendChild(img);
+      line.imgEl = img;
+
+      wireImageLineKeydown(line);
+      container.focus();
+    }
+
+    // Backspace/Delete/Enter/Tab/arrow handling for an image line,
+    // directly focused. Added as the line's OWN listener rather than
+    // folded into wireLineKeydown() or the big document-level keydown
+    // listener further down, because none of those resolvers' own
+    // selectors (.math-line/.graph-line, .matrix-cell, .program-field,
+    // or the pending/heading `.line` + type check) ever match an image
+    // line — confirmed that listener's own `hostLine`-resolution guard
+    // (`if (!hostLine) return;`, just before its math/graph-only
+    // blocks) lets a keydown on a focused image line fall all the way
+    // through every earlier block completely unhandled (none of their
+    // own type checks match "image" either) and reach this listener
+    // untouched, exactly like any other un-intercepted keystroke
+    // would — same propagation reasoning as every other per-line-type
+    // keydown listener in this file (wireLineKeydown(), MathQuill's
+    // own handlers, ...).
+    //
+    // Atomic-line convention (per this file's own Word-parity audit,
+    // see onEnter()/onDeleteOutOf()'s own header comments for the
+    // general shape): Enter always inserts a new line after,
+    // regardless of "cursor position" (there isn't one here).
+    // Backspace/Delete remove THIS line outright — there's no sub-
+    // content to delete first, unlike a math/matrix/program/text
+    // line's own boundary handling, which only ever removes an
+    // ADJACENT line and only when that adjacent line is itself
+    // completely empty (isLineEmpty(), which always reports false for
+    // an image line — see its own comment) — and move focus to
+    // whatever's left: Backspace prefers the previous line (mirrors
+    // wireLineKeydown()'s own empty-line Backspace convention),
+    // Delete prefers the next one (mirrors its Delete-side merge
+    // convention), each falling back to the other side, or a fresh
+    // pending line, if its preferred neighbor doesn't exist (e.g. the
+    // image was the document's only line). ArrowUp/Left and
+    // ArrowDown/Right move focus to the adjacent line as a single
+    // atomic step, guarded against Shift/Ctrl/Meta/Alt so the multi-
+    // line/text-range selection gestures (handled entirely in the
+    // document-level listener, well before this listener ever sees
+    // the keystroke — both selections' own "eager clear" checks run
+    // first and call stopImmediatePropagation() when they act) are
+    // never double-handled here. Tab/Shift+Tab also just step to the
+    // next/previous line — not explicitly required by this feature's
+    // own spec, but every other structured line type already treats
+    // Tab as "step to the adjacent notebook line" once there's
+    // nowhere further to go inside it, so an image line (nowhere to
+    // go inside it, ever) gets the same convention for free rather
+    // than leaving Tab as a silent no-op here specifically.
+    function wireImageLineKeydown(line) {
+      line.el.addEventListener("keydown", function (e) {
+        var i = indexOf(line);
+        if (e.key === "Enter") {
+          e.preventDefault();
+          focusLine(insertLineAfter(line));
+          return;
+        }
+        if (e.key === "Backspace" || e.key === "Delete") {
+          e.preventDefault();
+          var prev = i > 0 ? lines[i - 1] : null;
+          var next = i < lines.length - 1 ? lines[i + 1] : null;
+          removeLine(line);
+          if (e.key === "Backspace" && prev) { focusLine(prev, true); return; }
+          if (e.key === "Delete" && next) { focusLine(next); return; }
+          if (prev) { focusLine(prev, true); return; }
+          if (next) { focusLine(next); return; }
+          focusLine(createPendingLine());
+          return;
+        }
+        if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          if (!e.shiftKey && i < lines.length - 1) focusLine(lines[i + 1]);
+          else if (e.shiftKey && i > 0) focusLine(lines[i - 1], true);
+          return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+          if ((e.key === "ArrowUp" || e.key === "ArrowLeft") && i > 0) {
+            e.preventDefault();
+            focusLine(lines[i - 1], true);
+          } else if ((e.key === "ArrowDown" || e.key === "ArrowRight") && i < lines.length - 1) {
+            e.preventDefault();
+            focusLine(lines[i + 1]);
+          }
+        }
+      });
+    }
+
+    // Brief, auto-dismissing "this didn't work" banner — used by the
+    // image feature's unsupported-format rejection (see the "paste"
+    // listener and imageFileInput's own "change" listener, further
+    // below near resolveMathField()), deliberately not tied
+    // to any one line/field the way appendErrorResult() is: a paste or
+    // file-pick can be rejected before any line is ever created, so
+    // there's nothing to attach an inline result widget to. Plain
+    // setTimeout cleanup rather than a CSS animation/transition-end
+    // listener — simplest option that satisfies "clear, non-crashing
+    // message," per this feature's own spec, with no new interaction
+    // surface (nothing to click, nothing to dismiss manually).
+    function showTransientNotice(message) {
+      var el = document.createElement("div");
+      el.className = "transient-notice";
+      el.textContent = message;
+      document.body.appendChild(el);
+      setTimeout(function () { el.remove(); }, 4000);
+    }
+
+    // Shared by both insertion paths (paste and the file-picker's own
+    // "change" handler, wired up near resolveMathField() further
+    // below): decodes a data: URL's own base64 payload (stripping
+    // everything up to and including the first comma — the "data:
+    // <mime>;base64," prefix every FileReader.readAsDataURL() result
+    // carries) and inserts a new image line right after whichever
+    // line is currently focused, reusing f2NewLine()'s own "insert
+    // after the focused line, or a fresh pending line if nothing is
+    // focused" convention (the Ctrl+Shift+4 text-field shortcut
+    // established this exact rule first) rather than inventing a
+    // different insertion rule for this feature.
+    function insertImageFromDataUrl(dataUrl, mime) {
+      var base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+      f2NewLine(function (line) { convertToImage(line, mime, base64); });
+    }
+
     // Word-style merge of `line`'s own (non-empty) text onto the END of
     // the PREVIOUS line's text — only called when that previous line is
     // ALSO pending/heading (plain text), the one case where "Backspace
@@ -9740,7 +10028,12 @@
           // (always fully covered regardless of type, see
           // renderTextSelection()'s own comment).
           var entry = lineToDocEntry(cLine);
-          parts.push(readableLatexText(entry.content));
+          // An image entry's own "content" is raw base64, not LaTeX —
+          // readableLatexText() would mangle it rather than produce
+          // anything readable, so it gets a plain placeholder instead
+          // (same guard as the whole-line Ctrl+C override further
+          // down in the document-level keydown listener).
+          parts.push(entry.type === "image" ? "[image]" : readableLatexText(entry.content));
           continue;
         }
         if (isLo && isHi) {
@@ -10260,7 +10553,13 @@
       var el = document.createElement("span");
       el.className = "text-segment";
       el.contentEditable = "true";
-      el.spellcheck = false;
+      // Plain prose, unlike every other spellcheck=false contentEditable
+      // in this file (a pending line's undecided state, or a revert-to-
+      // pending element) — this one's content is always free text, so
+      // it gets the opposite default (see WebEngineProfile's own
+      // spellCheckEnabled/spellCheckLanguages setup in Main.qml for the
+      // language side of this).
+      el.spellcheck = true;
       el.textContent = text || "";
       el._line = line;
       el._textSeg = seg;
@@ -10848,6 +11147,65 @@
     document.getElementById("f2-panel").addEventListener("click", function (e) {
       var btn = e.target.closest(".f2-item");
       if (btn) f2HandleItem(btn);
+    });
+
+    // --- Image insertion: paste anywhere + the Ctrl+Shift+5 file-picker
+    // (user-requested feature, 2026-12-09) -----------------------------
+    // Checked FIRST, before anything else about the pasted data: if
+    // none of the clipboard's items is an image at all, this listener
+    // does nothing whatsoever and the browser's own default paste
+    // behavior (plain text into whatever's focused — a pending/
+    // heading/text-field line) proceeds completely unaffected.
+    // Confirmed live that an ordinary text copy/paste never even
+    // reaches the mime-type check below, since clipboardData.items
+    // simply has no "image/..." entry to find.
+    document.addEventListener("paste", function (e) {
+      if (!e.clipboardData || !e.clipboardData.items) return;
+      var imageItem = null;
+      for (var pi = 0; pi < e.clipboardData.items.length; pi++) {
+        if (e.clipboardData.items[pi].type.indexOf("image/") === 0) {
+          imageItem = e.clipboardData.items[pi];
+          break;
+        }
+      }
+      if (!imageItem) return;
+      // An image WAS found on the clipboard — claim the paste
+      // outright from here on, whether or not its specific format
+      // ends up supported, so an unsupported image never also
+      // triggers the browser's own default paste behavior alongside
+      // the rejection notice.
+      e.preventDefault();
+      if (IMAGE_MIME_TYPES.indexOf(imageItem.type) === -1) {
+        showTransientNotice("Unsupported image format (" + imageItem.type + ") — only PNG, JPEG, and GIF are supported.");
+        return;
+      }
+      var file = imageItem.getAsFile();
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () { insertImageFromDataUrl(reader.result, imageItem.type); };
+      reader.readAsDataURL(file);
+    });
+
+    // The Ctrl+Shift+5 shortcut (see the document-level keydown
+    // listener further below) just clicks this hidden input; its own
+    // "change" event does the actual mime-check + FileReader + insert,
+    // the same path the paste listener above uses. Resetting
+    // imageFileInput.value after reading it is what lets picking the
+    // exact same file again on a later Ctrl+Shift+5 still fire
+    // "change" — the browser doesn't fire it a second time for an
+    // unchanged file list otherwise.
+    var imageFileInput = document.getElementById("image-file-input");
+    imageFileInput.addEventListener("change", function () {
+      var file = imageFileInput.files && imageFileInput.files[0];
+      imageFileInput.value = "";
+      if (!file) return;
+      if (IMAGE_MIME_TYPES.indexOf(file.type) === -1) {
+        showTransientNotice("Unsupported image format (" + (file.type || "unknown") + ") — only PNG, JPEG, and GIF are supported.");
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () { insertImageFromDataUrl(reader.result, file.type); };
+      reader.readAsDataURL(file);
     });
 
     // Resolves "the MathQuill field the Greek-letter shortcut below should
@@ -11697,7 +12055,11 @@
           var selLo = Math.min(lineSelection.anchorIdx, lineSelection.focusIdx);
           var selHi = Math.max(lineSelection.anchorIdx, lineSelection.focusIdx);
           var selClipText = lines.slice(selLo, selHi + 1).map(lineToDocEntry).map(function (entry) {
-            return readableLatexText(entry.content);
+            // See textSelectionClipboardText()'s own identical guard
+            // above for why an image entry can't go through
+            // readableLatexText() — its "content" is raw base64, not
+            // LaTeX.
+            return entry.type === "image" ? "[image]" : readableLatexText(entry.content);
           }).join("\n");
           window.__pendingClipboardText = selClipText;
           window.location.href = "livesheet:copy";
@@ -11866,6 +12228,32 @@
       if (mod && e.shiftKey && !e.altKey && e.code === "Digit4") {
         e.preventDefault(); e.stopImmediatePropagation();
         f2NewLine(convertToText);
+        return;
+      }
+
+      // --- Image file-picker shortcut: Ctrl+Shift+5 --------------------
+      // User-requested "insert pictures" feature, 2026-12-09. The next
+      // free Ctrl+Shift+<digit> slot after headings (1/2/3) and the
+      // text-field shortcut (4) — confirmed live, before claiming it,
+      // that Digit5 (and every other digit above 4) has no existing
+      // binding anywhere in this file (grepped "Digit5" through
+      // "Digit9": none). Clicking the hidden <input type="file">
+      // (imageFileInput, wired up above near resolveMathField()) is
+      // the only way to invoke a native file picker from page JS —
+      // its own "change" handler does the actual mime-check +
+      // FileReader + insert, the same insertImageFromDataUrl() path
+      // the paste listener above uses. Matched on e.code's physical
+      // Digit5, not e.key, for the exact same layout-independence
+      // reason the Ctrl+Shift+1/2/3/4 blocks above give. Unconditional
+      // preventDefault()/stopImmediatePropagation() the instant the
+      // combo matches — this app has no other use for Ctrl+Shift+5
+      // and Chromium itself has no default bound to it either, but
+      // there's no upside to ever leaving it unguarded on the chance
+      // it does something (same reasoning Ctrl+Shift+4 above already
+      // gives).
+      if (mod && e.shiftKey && !e.altKey && e.code === "Digit5") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        imageFileInput.click();
         return;
       }
 
@@ -12542,6 +12930,17 @@
         });
         return { type: "text", content: textParts.join("") };
       }
+      // An image line (user-requested feature, 2026-12-09) — the one
+      // export entry shape with a field beyond {type, content}: "mime"
+      // sits ALONGSIDE "content" (the base64 payload), never replacing
+      // it, and no other entry kind gets a "mime" field at all. Agreed
+      // ahead of time with the `backend` agent, which reads this exact
+      // shape in Backend::parseDocument() to embed the image in PDF/
+      // LaTeX export — this app has no plotted-image equivalent to
+      // degrade to the way a graph line does (see its own comment
+      // above); an image IS the content, there's nothing to flatten it
+      // to.
+      if (line.type === "image") return { type: "image", content: line.data, mime: line.mime };
       return { type: "text", content: line.el.textContent };
     }
 
@@ -12917,6 +13316,15 @@
       if (line.type.indexOf("heading-") === 0) {
         return { type: "heading", level: parseInt(line.type.slice("heading-".length), 10), text: line.el.textContent };
       }
+      // An image line (user-requested feature, 2026-12-09) — embedded
+      // directly as base64 (not a file path) for portability, exactly
+      // the resolved product decision: "mime"/"data" is the SAVE
+      // format's own shape, agreed ahead of time with the `backend`
+      // agent for its Qt/QML save-file JSON; deliberately a different
+      // field name ("data") than lineToDocEntry()'s export-format
+      // "content", since the two formats are kept completely separate
+      // on purpose (see this function's own header comment).
+      if (line.type === "image") return { type: "image", mime: line.mime, data: line.data };
       // The only remaining type is "pending" (a still-untouched,
       // undecided line) — saved as its own minimal entry so a trailing
       // blank line reloads as the same still-blank, still-undecided
@@ -13074,6 +13482,15 @@
       if (entry.type === "heading") {
         convertToHeading(line, entry.level || 1);
         line.el.textContent = entry.text || "";
+        return;
+      }
+      // An image line (user-requested feature, 2026-12-09) —
+      // convertToImage() directly, same as every other structured
+      // type above: it builds the whole line from scratch, nothing
+      // else to apply afterward (unlike math/graph, which set a
+      // field's .latex() in a second step).
+      if (entry.type === "image") {
+        convertToImage(line, entry.mime || "", entry.data || "");
         return;
       }
       // "pending" (or any unrecognized/future type, defensively): leave

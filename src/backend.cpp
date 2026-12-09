@@ -67,7 +67,9 @@ void Backend::setClipboardText(const QString &text) {
 // Reads the JSON array notebook.html's collectDocument() produced and
 // turns each {"type", "content"} object into a Block. Walks the lines in
 // document order, which is also the order they'll appear in the exported
-// .tex file.
+// .tex file. An "image" line additionally carries a "mime" field
+// ("image/png" | "image/jpeg" | "image/gif", per the frontend/backend
+// data contract) — every other type leaves Block::mime empty.
 QVector<Backend::Block> Backend::parseDocument(const QString &json) {
     QVector<Block> blocks;
     const auto array = QJsonDocument::fromJson(json.toUtf8()).array();
@@ -82,23 +84,32 @@ QVector<Backend::Block> Backend::parseDocument(const QString &json) {
         else if (type == "paragraph") blockType = Block::Paragraph;
         else if (type == "subparagraph") blockType = Block::Subparagraph;
         else if (type == "math") blockType = Block::Math;
-        blocks.append({blockType, content});
+        else if (type == "image") blockType = Block::Image;
+        const QString mime = blockType == Block::Image ? object.value("mime").toString() : QString();
+        blocks.append({blockType, content, mime});
     }
     return blocks;
 }
 
 // Converts each block to the LaTeX command for its line type: headings
 // become \paragraph{}/\subparagraph{}/a centered bold line, plain text
-// passes through unchanged, and math (including a matrix's bmatrix
-// environment) becomes a centered display equation. Empty lines are
-// dropped so they don't leave stray blank paragraphs in the output,
-// except an empty Math line, which can't happen in practice (an empty
-// MathQuill field never makes it into the exported document) but is kept
-// explicit here rather than relying on that.
-QString Backend::blocksToLatex(const QVector<Block> &blocks) {
+// passes through unchanged, math (including a matrix's bmatrix
+// environment) becomes a centered display equation, and an image is
+// decoded and written to its own sibling file (see backend.h's comment
+// on this function for the exact naming/numbering scheme) and referenced
+// via \includegraphics. Empty lines are dropped so they don't leave
+// stray blank paragraphs in the output, except an empty Math line, which
+// can't happen in practice (an empty MathQuill field never makes it into
+// the exported document) but is kept explicit here rather than relying
+// on that; an Image block is likewise never expected to have empty
+// content (there's no such thing as a "pasted nothing"), but is kept
+// explicit for the same reason.
+QString Backend::blocksToLatex(const QVector<Block> &blocks, const QString &outputDir,
+                                const QString &baseName, QString *errorMessage) {
     QString tex;
+    int imageIndex = 0;
     for (const auto &block : blocks) {
-        if (block.content.trimmed().isEmpty() && block.type != Block::Math)
+        if (block.content.trimmed().isEmpty() && block.type != Block::Math && block.type != Block::Image)
             continue;
         switch (block.type) {
         case Block::Title:
@@ -117,6 +128,32 @@ QString Backend::blocksToLatex(const QVector<Block> &blocks) {
             if (!block.content.trimmed().isEmpty())
                 tex += "\\[" + block.content + "\\]\n\n";
             break;
+        case Block::Image: {
+            if (block.content.trimmed().isEmpty())
+                break;
+            QString ext = "png";
+            if (block.mime == "image/jpeg") ext = "jpg";
+            else if (block.mime == "image/gif") ext = "gif";
+            // image/png is also the fallback for an unrecognized/missing
+            // mime, same "degrade gracefully" spirit as parseDocument()'s
+            // own unrecognized-type handling.
+            const QString filename = QString("%1-image-%2.%3").arg(baseName).arg(++imageIndex).arg(ext);
+            QFile imageFile(outputDir + "/" + filename);
+            const QByteArray bytes = QByteArray::fromBase64(block.content.toUtf8());
+            if (!imageFile.open(QIODevice::WriteOnly) || imageFile.write(bytes) != bytes.size()) {
+                if (errorMessage) {
+                    *errorMessage = tr("Could not write image file %1: %2")
+                                        .arg(imageFile.fileName(), imageFile.errorString());
+                }
+                return tex;
+            }
+            // Bare relative filename, not outputDir + filename: the .tex
+            // and this image file are written to the same directory, and
+            // a relative \includegraphics{} keeps that pairing portable
+            // if both are moved elsewhere together.
+            tex += "\\includegraphics[width=\\linewidth]{" + filename + "}\\par\\medskip\n\n";
+            break;
+        }
         }
     }
     return tex;
@@ -126,6 +163,18 @@ QString Backend::blocksToLatex(const QVector<Block> &blocks) {
 // straight to `path`. This is the plain "save as .tex" action; exportPdf()
 // below does the same write and then compiles it.
 bool Backend::exportLatex(const QString &documentJson, const QString &path) {
+    const QFileInfo info(path);
+    // blocksToLatex() runs (and writes any sibling image files) before
+    // the .tex file itself is opened, so a failed image write is
+    // reported without ever leaving a stray empty/partial .tex behind.
+    QString errorMessage;
+    const QString body = blocksToLatex(parseDocument(documentJson), info.absolutePath(),
+                                        info.completeBaseName(), &errorMessage);
+    if (!errorMessage.isEmpty()) {
+        emit exportFinished(false, errorMessage);
+        return false;
+    }
+
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         emit exportFinished(false, tr("Could not write to %1: %2").arg(path, file.errorString()));
@@ -134,8 +183,9 @@ bool Backend::exportLatex(const QString &documentJson, const QString &path) {
     QTextStream out(&file);
     out << "\\documentclass{article}\n"
         << "\\usepackage{amsmath}\n"
+        << "\\usepackage{graphicx}\n"
         << "\\begin{document}\n\n"
-        << blocksToLatex(parseDocument(documentJson))
+        << body
         << "\\end{document}\n";
     emit exportFinished(true, path);
     return true;
@@ -150,6 +200,18 @@ bool Backend::exportPdf(const QString &documentJson, const QString &path) {
     const QFileInfo info(path);
     const QString texPath = info.absolutePath() + "/" + info.completeBaseName() + ".tex";
 
+    // Same ordering as exportLatex(): images are decoded/written (as
+    // siblings of the PDF/tex, not an absolute path) before the .tex
+    // file is opened, so a failed image write is reported cleanly
+    // instead of leaving a partial .tex around for pdflatex to choke on.
+    QString errorMessage;
+    const QString body = blocksToLatex(parseDocument(documentJson), info.absolutePath(),
+                                        info.completeBaseName(), &errorMessage);
+    if (!errorMessage.isEmpty()) {
+        emit exportFinished(false, errorMessage);
+        return false;
+    }
+
     QFile file(texPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         emit exportFinished(false, tr("Could not write to %1: %2").arg(texPath, file.errorString()));
@@ -158,8 +220,9 @@ bool Backend::exportPdf(const QString &documentJson, const QString &path) {
     QTextStream out(&file);
     out << "\\documentclass{article}\n"
         << "\\usepackage{amsmath}\n"
+        << "\\usepackage{graphicx}\n"
         << "\\begin{document}\n\n"
-        << blocksToLatex(parseDocument(documentJson))
+        << body
         << "\\end{document}\n";
     file.close();
 

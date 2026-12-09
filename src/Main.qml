@@ -316,6 +316,26 @@ ApplicationWindow {
         anchors.fill: parent
         url: "qrc:/notebook.html"
 
+        // Spell check for prose (headings, text-field segments — see
+        // notebook.html's own spellcheck attribute on those elements;
+        // math/matrix/program fields never set it, so Chromium's
+        // spellchecker has nothing to check there regardless of this
+        // profile-level setting). Both languages checked simultaneously,
+        // per the user's own request — Chromium underlines a word only
+        // if it's misspelled in EVERY enabled dictionary at once. "nl"
+        // (not a region-specific "nl-NL"/"nl-BE") is Chrome's own
+        // standard code for Dutch; "en-US" matches every other
+        // Chromium-based tool already used in this environment. Needs
+        // each language's actual .bdic dictionary file to be fetched
+        // (normally downloaded on first use, the same way the system's
+        // own existing Chromium installs already have "en-US" cached) —
+        // see this feature's own PROGRESS.md entry for whether that
+        // succeeded live in a sandboxed/offline environment.
+        profile: WebEngineProfile {
+            spellCheckEnabled: true
+            spellCheckLanguages: ["en-US", "nl"]
+        }
+
         // The page routes Ctrl+S, Ctrl+Shift+S, Ctrl+Shift+P, and Ctrl+Q
         // through a fake navigation to "livesheet:..." because it owns
         // every keystroke (it's the only input surface), so plain QML

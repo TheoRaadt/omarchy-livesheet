@@ -4748,3 +4748,307 @@ below was verified by building (`bin/build`), running the backend tests
     correct `"y ="`/`"z ="` label, completely unaffected by this third
     mode's own detection check running first. `bin/build`/backend
     untouched — this is a pure `src/notebook.html` addition.
+
+- **2026-12-09 — Manager-done: spell check (English + Dutch) for
+  prose, per direct user request ("add spell check in english and
+  dutch for the title > paragraph >> upto the text").** Scoped to
+  exactly the prose-bearing line types — heading-title/paragraph/
+  subparagraph and a text field's own plain-prose segments — never
+  math/matrix/program/graph fields (MathQuill content, not free text,
+  so spellcheck has nothing meaningful to check there).
+  - `src/notebook.html`: `convertToHeading()` now explicitly sets
+    `line.el.spellcheck = true` (a heading reuses the same
+    `contentEditable` div a pending line already had, and
+    `createPendingLine()` sets `spellcheck = false` there — undecided
+    content that might still become math/matrix/etc. — so this flips
+    it for the one case where the content is now definitely prose).
+    `createTextSegmentEl()`'s own `el.spellcheck = false` flipped to
+    `true` for the same reason. Every OTHER `spellcheck = false` site
+    in the file (`createPendingLine()`, `revertToPending()`,
+    `revertProgramToPending()`, `revertTextToPending()`) is
+    deliberately untouched — those are all the "undecided/reverted
+    pending" case, never prose.
+  - `src/Main.qml`: the `WebEngineView` now has an explicit `profile:
+    WebEngineProfile { spellCheckEnabled: true; spellCheckLanguages:
+    ["en-US", "nl"] }` — confirmed via this machine's installed
+    `plugins.qmltypes` that `WebEngineProfile.spellCheckEnabled`
+    (bool) and `spellCheckLanguages` (`QStringList`) are real,
+    current properties on this Qt 6.12 WebEngine build before writing
+    this, not guessed at. `"nl"` (not a region-specific `"nl-NL"`) is
+    Chrome's own standard code for Dutch, which has no regional
+    variant in Chromium's spellcheck list; `"en-US"` matches every
+    other Chromium-based tool already used on this machine. Chromium
+    checks a word against EVERY enabled language at once and only
+    flags it if it's misspelled in all of them simultaneously — the
+    standard multi-language spellcheck behavior, not a custom mix.
+  - **Verification, and its real limit**: `bin/build`/`bin/test` both
+    pass (11/11); the app launches with no QML error (confirms the
+    new `profile: WebEngineProfile { ... }` block is valid QML against
+    this Qt version, not just plausible-looking). The DOM-level half
+    was confirmed live via CDP against a served copy of
+    `notebook.html` in headless Chromium: a fresh heading line's own
+    element and a fresh text-field segment's own element both report
+    `spellcheck === true` immediately after conversion, while a
+    plain, still-undecided pending line stays `false` — exactly the
+    intended scope, nothing missed or over-reached.
+    **Not independently confirmed**: actual red-squiggle spellcheck
+    behavior inside the real compiled Qt app, or that a Dutch
+    dictionary is actually fetchable/present. Native-app UI automation
+    in this sandbox (hyprctl's own dispatch syntax here turned out to
+    be a custom Lua-call form, `hl.dispatch(hl.dsp.window.<something>)`,
+    not the classic `focuswindow address:...` string the rest of this
+    project's own skills document — never found the right dispatcher
+    name) couldn't reliably focus a freshly-launched test window to
+    drive it, so this stopped short of a visual confirmation rather
+    than guess at a workaround. Separately, this machine's existing
+    Chromium-based tools (grepped every `.bdic` file present) only
+    have an `en-US` dictionary cached — no Dutch one — and Chromium
+    normally fetches a missing language's dictionary over the network
+    on first use, so Dutch spellcheck may show nothing at all here
+    until that download succeeds (an environment/connectivity
+    question, not a configuration bug: the English half's dictionary
+    is already proven present and the same mechanism should apply).
+    If Dutch spellcheck doesn't visibly work for the user, check for
+    an actual network-fetch failure before suspecting the config.
+
+- **2026-12-09 — Backend-done: embedded images, the export/backend half.**
+  Per the user's own resolved decisions (insert via both clipboard paste
+  AND a file-picker dialog; images embedded as base64 directly in the
+  save-file JSON, not referenced by path — that half is pure
+  `notebook.html`/JS, a concurrent `frontend` delegation, not this one;
+  an inserted image must also appear in `.tex`/PDF export), this covers
+  exactly the third decision: making an "image" line actually render into
+  exported LaTeX/PDF output. `src/notebook.html` is untouched by this half
+  — a deliberate boundary, to avoid the two concurrent delegations
+  colliding on the same file.
+  - `src/backend.h`: `Block::Type` gained `Image`; `Block` gained a
+    `QString mime` member (empty for every non-image block, one of
+    exactly `"image/png"`/`"image/jpeg"`/`"image/gif"` for an image
+    block — the three formats notebook.html's paste/file-picker handling
+    supports, per the exact data contract specified up front).
+  - `src/backend.cpp`: `parseDocument()` now also reads `"image"` →
+    `Block::Image` and the sibling `"mime"` field. `blocksToLatex()`'s
+    signature grew two new parameters, `outputDir`/`baseName` (both
+    default to empty, so every pre-existing call site/test with no image
+    blocks is unaffected), plus an optional out-param `QString
+    *errorMessage`. For each `Image` block it now: base64-decodes
+    `content` (`QByteArray::fromBase64`), picks a file extension from
+    `mime` (png/jpg/gif, defaulting to png for anything unrecognized —
+    the same "degrade gracefully" spirit `parseDocument()`'s own
+    unknown-type fallback already has), writes the bytes to
+    `<outputDir>/<baseName>-image-<N>.<ext>` (N incrementing per image
+    actually written in the document, starting at 1), and emits
+    `\includegraphics[width=\linewidth]{<bare filename>}\par\medskip` —
+    a bare relative filename only, never an absolute path, so the `.tex`
+    and its image siblings stay a portable pair if moved together. A
+    failed image write sets `*errorMessage` to a human-readable reason
+    (incorporating `QFile::errorString()`, matching this file's existing
+    `saveDocument()`/`exportLatex()` failure-message convention) and stops
+    processing further blocks, rather than silently skipping the image or
+    writing a corrupt partial file.
+  - `exportLatex()`/`exportPdf()`: both now call `blocksToLatex()` with
+    the real output directory/base name (derived from the export path
+    they already have — `QFileInfo::absolutePath()`/`completeBaseName()`)
+    and check `errorMessage` BEFORE opening/writing the `.tex` file at
+    all, so a failed image write is reported cleanly via the existing
+    `exportFinished(false, ...)` signal rather than leaving a stray
+    empty/partial `.tex` behind. Both preambles gained
+    `\usepackage{graphicx}` alongside the existing `\usepackage{amsmath}`
+    (needed for `\includegraphics`, not loaded before this).
+  - **Tests** (`tests/livesheet_tests.cpp`, all 14 passing, no
+    regressions): `parsesEachLineTypeFromJson()` extended to also cover
+    an `"image"` line's `mime` field; three new tests —
+    `latexExportWritesImageFileAndReferencesIt()` (decodes a real tiny
+    embedded base64 PNG fixture, confirms the written sibling file's
+    bytes match exactly and the returned LaTeX references it by bare
+    filename, not the temp dir's absolute path),
+    `latexExportNumbersMultipleImagesAndPicksExtensionFromMime()` (two
+    images in one document number sequentially and each pick the
+    extension matching ITS OWN mime, not just the first image's), and
+    `latexExportReportsImageWriteFailure()` (a non-existent output
+    directory surfaces a named `errorMessage`, not a silent skip/crash).
+  - **End-to-end verification against the real compiled app** (beyond
+    `bin/test`, per this project's own standing "pdflatex's exit code can
+    lie" rule — see the `livesheet-backend-gotchas` skill): built a
+    standalone harness linking the real `backend.cpp` (not a mock),
+    constructed a document JSON with an embedded tiny base64 PNG exactly
+    the shape `notebook.html`'s contract specifies, and ran it through
+    both export paths. `exportPdf()`: the sibling `document-image-1.png`
+    file was written byte-for-byte identical to the decoded source; the
+    generated `.tex` was syntactically sound (`pdflatex` compiled it
+    clean); and — specifically checking the thing the exit code alone
+    can't prove — `pdfimages -list` on the resulting PDF confirmed a real
+    embedded image object (plus its alpha-mask object) on page 1, not
+    just a process that exited 0. `exportLatex()`: same sibling-file
+    write confirmed for a `.jpg`-mime image to a valid directory, and a
+    deliberately-missing output directory produced the expected clean
+    `exportFinished(false, "Could not write image file ... No such file
+    or directory")` signal instead of a crash or silent no-op. Re-ran the
+    pre-existing `latexExportUsesParagraphAndSubparagraphCommands`-style
+    tests too: unaffected, confirming non-image export still works
+    exactly as before.
+  - **File-picker native integration (`src/Main.qml`) — verified
+    empirically, no QML changes needed.** The task asked specifically
+    whether a plain HTML `<input type="file">`, clicked programmatically
+    (the shape the `frontend` delegation's new file-picker shortcut
+    uses), actually pops a working native dialog through `WebEngineView`
+    with zero QML changes, since `Main.qml` has no `fileDialogRequested`
+    handler at all today. Confirmed live: launched a standalone QML test
+    harness (a `WebEngineView` with the same "no handler" shape as the
+    real `Main.qml`, loading a throwaway page with a hidden `<input
+    type="file">`) with `QTWEBENGINE_REMOTE_DEBUGGING` enabled, and
+    clicked the input via a CDP `Runtime.evaluate(..., {userGesture:
+    true})` call — CDP-injected gestures are trusted by Chromium, so this
+    satisfies the file picker's user-activation requirement the same way
+    a real click would, without needing any real OS-level mouse/keyboard
+    input. A genuine native GTK file-chooser dialog opened automatically
+    as its own new top-level window (confirmed via `hyprctl clients`
+    showing a new floating window from the same PID, and a `grim`
+    screenshot of it showing a fully real, functional file browser) —
+    **no `fileDialogRequested` handler, no QML change of any kind,
+    required.** `Main.qml` is left untouched by this feature.
+    **Not independently re-confirmed**: that selecting a file in that
+    dialog and clicking Open actually delivers the file back to
+    `input.files`/fires the page's `change` event — attempted via
+    physical `wtype` keystrokes into the dialog, but stopped partway
+    through after focus silently drifted mid-sequence onto an unrelated
+    real window (the user's own open terminal, title "Todo.md items"),
+    which received two harmless stray `Tab` keystrokes (no `Enter`, no
+    destructive action — but still an unwanted keystroke injection,
+    exactly the risk `livesheet-live-verify` warns a synthetic-input
+    pass onto this shared desktop can cause). Stopped rather than keep
+    retrying blind keystrokes once that happened. This remaining half is
+    standard, long-established Chromium file-input behavior (not
+    something QtWebEngine has ever been found to diverge on the way it
+    diverged on the web Clipboard API — see that skill's own clipboard
+    entry) rather than a genuinely open question, but is flagged here
+    honestly as not re-proven live in this session, rather than silently
+    assumed.
+- **2026-12-09 — Frontend-done: embedded images, the notebook.html half
+  (the concurrent `backend` entry above covers the export/`.tex`/PDF
+  side against this exact JSON contract).** Per the user's own three
+  resolved decisions (insert via both clipboard paste AND a file-picker
+  dialog; images embedded as base64 directly in the save-file JSON, not
+  referenced by path, for portability; an inserted image must also
+  appear in PDF/LaTeX export — the `backend` half above). Exactly three
+  supported formats (`image/png`/`image/jpeg`/`image/gif`) — anything
+  else (SVG, BMP, WebP, ...) is rejected with a brief, auto-dismissing
+  on-screen notice, never a crash or silent no-op. `src/backend.cpp`/
+  `.h`/`Main.qml` are untouched by this half — same deliberate file
+  boundary the backend entry above describes, to avoid the two
+  concurrent delegations colliding.
+  - **New line type `"image"`**: a `<div class="line image-line">`
+    holding one `<img>`, genuinely atomic and non-editable — no caret/
+    partial-content concept at all, the same "whole line is the atomic
+    unit" treatment this session's own Word-parity audit already
+    established for matrix/graph/program/text lines at THEIR outer
+    boundary. `line.el` gets `tabindex="-1"` (the same "programmatically
+    focusable, never a tab stop" convention the `#f2-panel` overlay
+    already uses) since there's no MathQuill field or contenteditable
+    region anywhere in it for keyboard focus to land on otherwise.
+    `convertToImage(line, mime, data)` builds it; `wireImageLineKeydown()`
+    gives it its own Backspace/Delete/Enter/Tab/arrow handling, since none
+    of the existing per-field keydown machinery (`resolveMathField()`,
+    `wireLineKeydown()`, MathQuill's own `handlers`) has anything to
+    attach to for a line with no field at all — confirmed live that the
+    big document-level keydown listener's own `hostLine`-resolution
+    guard lets a keystroke on a focused image line fall through
+    completely untouched (none of its per-type checks match "image"
+    either) and reach this dedicated listener exactly like an ordinary
+    un-intercepted keystroke would.
+  - **Every `line.type` dispatcher got its "image" case** (per this
+    project's own standing rule — see `livesheet-add-ui-feature`):
+    `focusLine()` (focuses the container directly, `toEnd` is simply
+    irrelevant for an atomic line), `cursorAtLineLeftEdge()` and
+    `isLineEmpty()` (both explicitly `false`/never-empty — a program
+    line is the existing precedent for "never empty by construction"),
+    `lineToDocEntry()` (export: `{type:"image", content, mime}`, the
+    one entry shape with a field beyond `{type, content}` — "mime" sits
+    alongside "content", never replacing it, and no other entry kind
+    gets one), `lineToSaveEntry()`/`applySavedLineEntry()` (save format:
+    `{type:"image", mime, data}` — deliberately a different field name,
+    "data" vs. export's "content", since the two formats are kept
+    completely separate by design, per this function's own pre-existing
+    header comment). `collectDefinitions()` needed no new case at all —
+    its existing `if (l.type !== "math") continue;` catch-all already
+    skips anything unrecognized, exactly like an unnamed matrix or a
+    bare program block already does.
+  - **Paste anywhere**: a document-level `paste` listener checks
+    `clipboardData.items` for an `image/...` item FIRST, before touching
+    anything else about the pasted data — if none is found, the listener
+    is a complete no-op and the browser's own default paste (plain text
+    into whatever's focused) proceeds untouched. An image item of ANY
+    type claims the paste outright (`preventDefault()`) so an unsupported
+    format never ALSO triggers default paste alongside the rejection
+    notice. `FileReader.readAsDataURL()` → `insertImageFromDataUrl()` →
+    `f2NewLine()` — reusing the Ctrl+Shift+4 text-field shortcut's own
+    "insert after whichever line is focused, or a fresh pending line if
+    none is" convention verbatim, not a new insertion rule.
+  - **File-picker shortcut: `Ctrl+Shift+5`** — the next free
+    `Ctrl+Shift+<digit>` slot after headings (1/2/3) and the text-field
+    shortcut (4); confirmed live (and via grep, before claiming it) that
+    Digit5 had no existing binding anywhere. Clicks a hidden
+    `<input type="file" accept="image/png,image/jpeg,image/gif">`; its
+    own `change` handler runs the same mime-check + FileReader +
+    `insertImageFromDataUrl()` path paste uses. Matched on `e.code`'s
+    physical `Digit5` (not `e.key`), same layout-independence reasoning
+    as the existing Ctrl+Shift+1/2/3/4 shortcuts; unconditional
+    `preventDefault()`/`stopImmediatePropagation()` the instant the combo
+    matches, same as Ctrl+Shift+4.
+  - **Clipboard-copy guard**: `lineToDocEntry()` is also reused by the
+    existing whole-line (`Ctrl+C` on a multi-line selection) and sub-line
+    text-range clipboard features, both of which previously ran every
+    entry's `content` through `readableLatexText()` unconditionally. An
+    image entry's `content` is raw base64, not LaTeX — both call sites
+    now special-case `entry.type === "image"` to contribute a plain
+    `"[image]"` placeholder instead, confirmed live that neither the
+    whole-line nor the text-range clipboard text ever leaks the raw
+    base64 payload.
+  - **Unsupported-format rejection**: `showTransientNotice(message)`, a
+    small auto-dismissing banner (reusing the existing `--error`/`--bg`
+    custom properties, no new colors) — deliberately NOT tied to any one
+    line/field the way `appendErrorResult()` is, since a paste or
+    file-pick can be rejected before any line exists to attach a result
+    widget to.
+  - **Help modal**: a new "Images" table (paste/`Ctrl+Shift+5`/rejection/
+    atomic-line behavior/save-load-export), plus a row in the existing
+    "Line types" table, matching the house style the Ctrl+Shift+4 rows
+    already set.
+  - **Live-verified** (headless Chromium + raw CDP over a native
+    `WebSocket`, per `livesheet-live-verify`'s documented fallback —
+    `claude-in-chrome` wasn't connected this session; used a freshly
+    created, isolated `--user-data-dir`+distinct debugging port,
+    confirmed via its own launch log and process list before trusting
+    it, per this project's own standing lesson about a shared CDP port
+    in this sandbox): a real PNG pasted via a synthetic `ClipboardEvent`
+    (`DataTransfer`+`File`) correctly inserted an image line whose
+    `<img src>` byte-for-byte matches the pasted data; the
+    `Ctrl+Shift+5` shortcut correctly resolves and clicks the hidden
+    file input (confirmed via a monkey-patched `.click()` plus
+    `preventDefault()`); a REAL file selection via CDP's
+    `DOM.setFileInputFiles` against an on-disk PNG correctly fired the
+    input's own native `change` event end to end, inserting an image
+    line whose stored base64 exactly matches the real file's bytes;
+    `collectDocumentForSave()` → `loadDocumentFromJson()` round-tripped
+    a 4-line document (heading/math/image/pending) with the image
+    reappearing pixel-identical (same mime, same base64, same `<img
+    src>`); `collectDocument()` produced the exact `{type:"image",
+    content, mime}` export shape; Backspace and Delete while an image
+    line was directly focused each removed exactly that one line and
+    correctly moved focus into the preferred neighbor (previous for
+    Backspace, next for Delete, falling back to whichever exists);
+    ArrowUp/Down/Left/Right crossed both OUT of a focused image line
+    into the adjacent line AND INTO an image line from an adjacent
+    math/pending line's own boundary-crossing arrow handling, with zero
+    changes needed to any existing line type's own navigation code
+    (confirmed this falls out entirely from `focusLine()`'s new "image"
+    case, since every existing boundary-crossing call site already goes
+    through `focusLine(lines[idx], toEnd)` generically); an unsupported
+    `image/svg+xml` paste was rejected cleanly (no crash, line count
+    unchanged, a `"[image]"`-free, correctly-worded transient notice
+    shown); a plain `text/plain` paste was confirmed completely
+    unaffected (`preventDefault()` never called); and a screenshot
+    confirmed a real (non-1×1) image renders correctly in the document
+    flow at its natural size when under `#notebook`'s own 820px cap,
+    plus a visible focus highlight when the image line is directly
+    focused.

@@ -1818,3 +1818,85 @@ the ones below already were.
      check whether the existing non-uniform per-axis scaling pattern
      is actually appropriate before copying it, rather than assuming
      every graph mode wants it.
+- **2026-12-09** — Built image lines (paste + `Ctrl+Shift+5` file-picker,
+  the user-requested "insert pictures" feature) against an exact JSON
+  contract agreed with a concurrent `backend` delegation ahead of time.
+  Several findings:
+  1. **A genuinely fieldless, non-editable atomic line type (no
+     MathQuill field, no contenteditable region at all) still needs
+     SOMETHING to carry keyboard focus** — `tabIndex = -1` on the
+     line's own container (mirroring `#f2-panel`'s existing
+     "programmatically focusable, never a tab stop" convention) is
+     what makes `el.focus()`/a direct `keydown` listener on that
+     element work at all. Without it, `focusLine()`'s new "image" case
+     would silently do nothing (a non-focusable plain `<div>` ignores
+     `.focus()`), and arrow-key boundary-crossing INTO the image line
+     from an adjacent line would leave focus nowhere — the exact same
+     severe-and-silent failure shape this skill's own §1 describes for
+     a missing `focusLine()` case, just one layer deeper (a present
+     case that still does nothing because the DOM element isn't
+     actually focusable).
+  2. **Confirmed `focusLine()`'s new "image" case alone was sufficient
+     to make EVERY existing boundary-crossing call site work for free,
+     zero other changes needed** — every arrow-key/Tab/Backspace/Delete
+     boundary-crossing block in this file (pending/heading's own arrow
+     handling, `onMoveOutOf()`, matrix's `exitMatrixForward/Backward()`,
+     program fields' own boundary stepping, ...) already resolves its
+     target purely via `focusLine(lines[idx], toEnd)`, never a
+     type-specific check on the DESTINATION line. This is the positive
+     mirror of this skill's §1 "every line.type dispatcher needs an
+     explicit case" lesson: when the existing call sites already route
+     through one single generic dispatcher, adding a type's case to
+     THAT ONE dispatcher is enough — confirmed live for every direction
+     (math→image, image→math, pending→image, image→pending) with zero
+     changes to any of those other call sites.
+  3. **A plain, constructor-built `KeyboardEvent` CAN carry a real,
+     usable `code` field** (`new KeyboardEvent("keydown", {key:"5",
+     code:"Digit5", ctrlKey:true, shiftKey:true, ...})`), unlike the
+     already-documented `which`/`keyCode` gotcha (those two are
+     getter-only on a real `KeyboardEvent` instance and silently ignore
+     constructor values — see the Enter-key entry in
+     `livesheet-live-verify`). This made it possible to verify the
+     `Ctrl+Shift+5` shortcut's `e.code === "Digit5"` check with a plain
+     `document.dispatchEvent(...)` (no CDP `Input.dispatchKeyEvent`
+     needed) — confirmed by monkey-patching the hidden file input's own
+     `.click()` method to record whether it was called, rather than
+     trying to observe a real native file-picker dialog opening from
+     headless Chromium. Different gotcha than wtype's own `e.code`
+     limitation (`livesheet-live-verify`'s "structurally unusable"
+     entry) — that one is about a REAL OS-level keyboard injection
+     tool's keycode allocation, this is about a SYNTHETIC in-page
+     `KeyboardEvent` construction, a completely different mechanism
+     with no code-field limitation at all.
+  4. **A synthetic `paste` event with real clipboard-shaped data IS
+     constructible and dispatchable in Chromium for testing**: `new
+     ClipboardEvent("paste", {clipboardData: dt, ...})` where `dt` is a
+     real `DataTransfer` built via `dt.items.add(file)` (a real `File`
+     object, itself built from a `Blob`) — confirmed this reaches a
+     page's own `document.addEventListener("paste", ...)` listener with
+     a fully-populated `e.clipboardData.items`/`.getAsFile()`, letting
+     the whole paste→mime-check→FileReader→insert pipeline be exercised
+     end to end with zero native OS clipboard interaction and zero
+     `claude-in-chrome`/wtype dependency. Worth reusing for any future
+     feature that reacts to real paste data.
+  5. **For the one piece that genuinely needs a REAL native file
+     picker** (confirming the `Ctrl+Shift+5`-clicked `<input
+     type="file">` actually receives a file), CDP's
+     `DOM.setFileInputFiles` (via `nodeId` from `DOM.querySelector`)
+     against a real on-disk file is the right tool — it fires the
+     input's own genuine `change` event exactly as a real file-picker
+     selection would, with zero manual event dispatch needed, and
+     proves the full `change` handler → FileReader → insert pipeline
+     works, not just the mime-check logic in isolation.
+  6. **`collectDefinitions()` needed literally zero changes for the new
+     line type** — its existing `if (l.type !== "math") continue;`
+     catch-all (after the matrix/program/text special cases) already
+     skips anything it doesn't recognize, the same way it already
+     silently skips an unnamed matrix or a bare (non-function) program
+     block. Confirms the project's own "every dispatcher needs an
+     explicit case" rule is about dispatchers that BRANCH differently
+     per type with no safe default (`focusLine()`, where the fallback
+     branch assumes a contenteditable `.el`) — a dispatcher whose
+     fallback is already "do nothing, move on" doesn't need a new case
+     just because a new type exists; check what the actual fallback
+     does before assuming every dispatcher needs touching.

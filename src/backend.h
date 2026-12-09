@@ -33,9 +33,14 @@ class Backend : public QObject {
 
 public:
     struct Block {
-        enum Type { Title, Paragraph, Subparagraph, Text, Math };
+        enum Type { Title, Paragraph, Subparagraph, Text, Math, Image };
         Type type;
         QString content;
+        // Only meaningful when type == Image: "image/png", "image/jpeg",
+        // or "image/gif" — the exact three formats notebook.html's
+        // paste/file-picker image insertion supports (see its own data
+        // contract). Empty string for every other block type.
+        QString mime;
     };
 
     // `settingsPath`, like Theme's own test-injectable `currentDirectory`,
@@ -105,14 +110,34 @@ public:
     Q_INVOKABLE void setClipboardText(const QString &text);
 
     // Turns the JSON array QML sent (one {"type", "content"} object per
-    // notebook line) into Blocks. Any line whose type isn't recognized
-    // becomes plain Text.
+    // notebook line, an "image" line additionally carrying a "mime"
+    // field) into Blocks. Any line whose type isn't recognized becomes
+    // plain Text.
     static QVector<Block> parseDocument(const QString &json);
 
     // Renders the parsed blocks as the body of a LaTeX document: headings
     // become sectioning commands, Math blocks become centered display
-    // equations, and empty non-Math lines are skipped entirely.
-    static QString blocksToLatex(const QVector<Block> &blocks);
+    // equations, an Image block is base64-decoded and written out as a
+    // sibling file (see below), and empty non-Math/non-Image lines are
+    // skipped entirely.
+    //
+    // `outputDir`/`baseName` only matter when `blocks` contains at least
+    // one Image block — every other call site (including every existing
+    // test) can leave them defaulted. When an image IS present, each one
+    // is decoded from its base64 `content` (via QByteArray::fromBase64)
+    // and written to "<outputDir>/<baseName>-image-<N>.<ext>", N
+    // incrementing per image actually written in this call (1, 2, 3,
+    // ...) and <ext> chosen from the block's `mime` (png/jpg/gif) — then
+    // referenced in the returned LaTeX by that bare relative filename
+    // (never an absolute path), so the .tex and its image siblings stay
+    // a portable pair if moved together. The actual file write happens
+    // here, not in the caller, so a write failure needs to be reported
+    // back up: if `errorMessage` is non-null and an image write fails,
+    // it's set to a human-readable reason (left untouched on success,
+    // mirroring this file's other QFile::errorString()-based messages)
+    // and this function stops processing further blocks.
+    static QString blocksToLatex(const QVector<Block> &blocks, const QString &outputDir = {},
+                                  const QString &baseName = {}, QString *errorMessage = nullptr);
 
 signals:
     void exportFinished(bool success, QString message);

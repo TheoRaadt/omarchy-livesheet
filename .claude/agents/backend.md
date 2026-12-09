@@ -156,3 +156,56 @@ new QML code is live but unreachable from the keyboard. When a feature
 splits a single keybinding's behavior across both domains, say
 explicitly in the handoff which side owns the actual keydown-to-string
 mapping — don't assume "QML only" scoping covers the whole key-remap.
+
+**2026-12-09: `WebEngineView`'s `fileDialogRequested` behaves like
+`javaScriptDialogRequested`/`colorDialogRequested` — unhandled, it
+falls back to a real native dialog, not a silent no-op.** Verified
+empirically for embedded-images' file-picker shortcut (don't assume
+this from the signal merely existing in `plugins.qmltypes` — the task
+specifically called for live proof): built a standalone throwaway QML
+harness with a `WebEngineView` in the exact same "no
+`fileDialogRequested` handler at all" shape `Main.qml` already has,
+loaded a page with a hidden `<input type="file">`, and clicked it via
+a CDP `Runtime.evaluate(..., {userGesture: true})` call over
+`QTWEBENGINE_REMOTE_DEBUGGING` — a CDP-injected gesture is trusted by
+Chromium, satisfying the file picker's user-activation requirement
+without needing any real OS-level input. A genuine, fully interactive
+native GTK file-chooser opened as its own new top-level window
+(confirmed via `hyprctl clients` showing a new floating window on the
+same PID, and a `grim` screenshot of real file-browser content) — zero
+QML change needed. **This is the opposite of the clipboard case**
+(`navigator.clipboard.writeText()`, 2026-12-03 above): that one's
+missing-permission failure mode is a silent hang with no native
+fallback at all, while this one's missing-handler "failure mode" is
+Qt's own default dialog stepping in — don't assume every unhandled
+`WebEngineView` permission/request signal fails the same way; check
+each one's actual default behavior rather than generalizing from one
+prior finding.
+
+**2026-12-09: driving a real native (non-Chromium, non-`notebook.html`)
+dialog window with `wtype` is meaningfully MORE fragile than driving
+`notebook.html`'s own DOM, and the existing `livesheet-live-verify`
+focus-drift warnings are not optional caution here — they're the
+default outcome.** Verifying the GTK file-chooser dialog above (which
+file picked actually reaches `input.files`/fires `change`) hit two
+separate failures: (1) `wtype`'s documented "drops a character"
+flakiness silently ate the leading `/t` of a typed absolute path,
+making the location bar read `/mp/claude.../pick-me.png` instead of
+`/tmp/...`; (2) a later, cleaner-looking attempt (re-verified
+`hyprctl activewindow -j` immediately beforehand, address matched)
+still sent two `Tab` keystrokes to a completely different, unrelated
+real window (the user's own open terminal) — focus had silently
+drifted in the gap between the check and the `wtype` call, with no
+error from either command. Stopped immediately rather than keep
+retrying blind keystrokes or attempting any cleanup keystrokes into
+either window (compounding the risk by guessing which window a
+"fix" keystroke would land on). **Net effect for scoping future
+work**: confirming a native dialog *opens* is safe and conclusive via
+CDP alone (`userGesture: true` + passive `hyprctl`/`grim` observation,
+no real keyboard input at all). Confirming what happens *after* —
+actually driving that dialog's own widgets (GTK, Qt, or otherwise) —
+needs real OS-level input with no CDP equivalent, and should be
+weighed against this project's own standing safety rule before
+attempting it live on a shared desktop; stopping short and documenting
+the gap honestly (as PROGRESS.md's entry for this feature does) is the
+right call over forcing it through repeated retries.
