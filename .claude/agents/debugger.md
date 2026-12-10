@@ -470,3 +470,97 @@ not generic advice. Nothing here yet; this agent is new as of
   actual function is read and the scenario is actually driven live;
   surface a non-reproducing report back to whoever filed it rather
   than inventing a change to make the ticket feel resolved.
+
+- 2026-12-10: Building `bin/test-live` (a new, permanent, 229-check
+  live regression suite driving the real compiled app end to end)
+  surfaced two genuine, previously-undiscovered app bugs and several
+  sharp test-harness traps worth remembering on their own:
+  - **This evaluator's `matchIdentifierAt()` only ever returns ONE
+    character** (or a matched Greek command) — never a multi-char run
+    — for BOTH variable names and FUNCTION names. A multi-letter token
+    like `total` or `rhs`, used as either, parses as implicit
+    multiplication of its individual letters and throws a misleading
+    "undefined variable `<first letter>`" the instant any one letter
+    has no bound value. Any test (or real usage) that wants a readable
+    multi-letter name needs a single letter instead; this bit both a
+    variable accumulator AND, separately, a function name in the same
+    session, confirming it's universal, not variable-only.
+  - **A CDP-synthesized event does not reliably reach QtWebEngine's
+    quit-navigation flow, even though a real `wtype` keypress does** —
+    confirmed across all 4 combinations of {CDP event, wtype keypress}
+    × {`QTWEBENGINE_REMOTE_DEBUGGING` on/off}. This is a test-tooling
+    limit, not an app bug; native-dialog tests in `bin/test-live`
+    deliberately use `wtype`, never CDP, for anything touching the
+    quit flow.
+  - **Real app bug, found and fixed**: `Main.qml`'s `pushJsonToPage()`
+    (shared by BOTH the Ctrl+Shift+P Open dialog and the
+    auto-load-last-document-on-startup path) spliced the raw on-disk
+    JSON text directly into a `runJavaScript()` source string
+    unquoted (`"loadDocumentFromJson(" + json + ")"`) instead of
+    `JSON.stringify()`-escaping it first the way the sibling
+    `saveToPath()` already correctly does for the identical need. The
+    unquoted splice made the engine evaluate the file's `[{...}]` text
+    as a literal JS array expression; `loadDocumentFromJson(jsonString)`
+    then handed that array straight to `JSON.parse()`, which coerces a
+    non-string argument via `.toString()` first — an array of plain
+    objects always stringifies to `"[object Object]"` — so it threw
+    `SyntaxError: "[object Object]" is not valid JSON` on literally
+    every real saved document, not an edge case. Opening any
+    previously-saved file, and auto-loading the last session's
+    document on startup, were both silently completely broken. A
+    manual step-by-step repro (focus, Ctrl+Shift+P, screenshot, type
+    path, screenshot, Tab, Space, screenshot) had looked successful at
+    every visual checkpoint — the dialog opened, the field updated,
+    the dialog closed cleanly with no visible error — because
+    `runJavaScript()` swallows an uncaught in-page exception silently;
+    only replaying the exact buggy string concatenation directly over
+    CDP and reading back the `exceptionDetails` actually surfaced it.
+    Lesson: a native dialog's own visual flow completing without error
+    is not proof the JS it triggers afterward succeeded — check the
+    actual downstream state (or the console/exception channel), not
+    just that the UI interaction looked right.
+  - **`Page.captureScreenshot`'s `clip` rect is in document-absolute
+    (scroll-independent) coordinates, not viewport-relative ones** —
+    `getBoundingClientRect()` alone is viewport-relative, so a clipped
+    screenshot built straight from it only coincides with the right
+    region when the page happens to be unscrolled (`scrollY===0`).
+    This silently passed in isolation (a fresh page, first content,
+    nothing to scroll) and silently failed as the real suite's LAST
+    test (by then thousands of pixels of prior content, genuinely
+    scrolled) — captured a blank white region every time, which looked
+    exactly like "the feature stopped rendering" rather than "the test
+    is pointed at the wrong coordinates." Fix: add `window.scrollX`/
+    `window.scrollY` to the rect before passing it as `clip`. General
+    lesson: a screenshot-based check that passes in a quick isolated
+    repro but fails only inside the full suite is a strong hint the
+    test itself is position/state-dependent on how much already ran
+    before it, not that the feature is flaky — check the test's own
+    assumptions (scroll position, element count, timing budget) before
+    suspecting the app.
+  - **A fresh native app instance needs a real settle delay before its
+    first wtype-driven interaction, separate from the page's own CDP
+    readiness check.** `launchApp()`'s readiness wait only confirms
+    `document.readyState`/a page-level helper is ready — the native
+    window can still be settling at the compositor level for a few
+    hundred ms after that before it reliably accepts synthetic
+    keystrokes. Manifested as: a native-dialog test (Save-As) that
+    passed reliably deep into a long suite run failed consistently
+    when it was the very FIRST interaction after a fresh launch (run
+    in isolation) — not flaky, reproducibly broken every time absent
+    the delay. Fixed with a flat `sleep(500)` right after launch,
+    before the first `focusWindow()`/`wtype` call, in every test that
+    drives a brand-new instance.
+  - **A double-nested template literal needs a quadruple-escaped
+    backslash to produce a single literal backslash on the inner
+    (page-side) parse.** `bin/test-live` sends a large JS template
+    literal to the page via `cdp.eval(PAGE_HELPERS)`, so any regex
+    meant to match a literal `$` needed `\\$` (not `\$`) in the Node
+    source — a single escape gets silently collapsed to a bare `$`
+    by Node's own outer template-literal parse (an unrecognized escape
+    sequence just drops the backslash) before the page ever sees it,
+    turning the intended "strip a literal dollar sign" regex into
+    `/$/g` (the end-of-string anchor — matches nothing). This was a
+    near-silent no-op that looked exactly like "the stripping logic is
+    buggy" rather than "the regex never existed on the page side at
+    all," and alone explained roughly a dozen cascading test failures
+    at once.

@@ -587,9 +587,13 @@ document.
 ## Build
 
 ```sh
-bin/build   # qmake6 + make -> build/livesheet
-bin/test    # backend unit tests (JSON parsing, LaTeX export), offscreen
-bin/install # makepkg -fsi, adds it to the app launcher
+bin/build      # qmake6 + make -> build/livesheet
+bin/test       # backend unit tests (JSON parsing, LaTeX export), offscreen
+bin/test-live  # full live regression suite: drives the real compiled
+               # app (every line type, shortcut, builtin, and native
+               # dialog) with real keystrokes; needs a Linux/Wayland/
+               # Hyprland desktop, see the script's own header comment
+bin/install    # makepkg -fsi, adds it to the app launcher
 ```
 
 Requires `qt6-base`, `qt6-declarative`, `qt6-webengine`, `qt6-wayland`,

@@ -75,10 +75,11 @@ ApplicationWindow {
     property bool pendingQuitAfterSave: false
     property bool didAutoLoad: false
 
-    // Pushes `json` (the raw JSON text just saved/loaded on disk — already
-    // a valid JS array literal, NOT something to JSON.stringify() again
-    // here) into the page via loadDocumentFromJson() (notebook.html), then
-    // re-derives the save/quit dirty-check baseline from the page's OWN
+    // Pushes `json` (the raw JSON TEXT just read off disk — a plain
+    // QString/JS string holding JSON source, e.g.
+    // '[{"type":"math","latex":"x:=12345"}]') into the page via
+    // loadDocumentFromJson() (notebook.html), then re-derives the
+    // save/quit dirty-check baseline from the page's OWN
     // collectDocumentForSave() rather than trusting the raw file text
     // verbatim — so a harmless re-serialization difference (key order,
     // whitespace) right after a load never shows up as a spurious
@@ -86,9 +87,28 @@ ApplicationWindow {
     // is a plain global THIS file owns and updates itself — deliberately,
     // so this side never has to depend on guessing notebook.html's own
     // internal dirty-tracking variable's exact name.
+    //
+    // Bug fix, 2026-12-10 (found by bin/test-live — every real "open a
+    // saved document" attempt was silently broken, including the
+    // auto-load-on-startup path, which shares this same function):
+    // `json` must be run through JSON.stringify() before being
+    // embedded in the runJavaScript source string below, exactly like
+    // saveToPath() already correctly does for this same "embed a
+    // string as a JS string literal" need a few lines down. Without
+    // it, the raw JSON text was spliced into the source UNQUOTED, so
+    // "loadDocumentFromJson(" + json + ")" became (for this example)
+    // the literal source `loadDocumentFromJson([{"type":...}]);` —
+    // the braces/brackets get evaluated as a real JS ARRAY expression
+    // by the OUTER script, not passed through as the STRING
+    // loadDocumentFromJson(jsonString) itself expects to JSON.parse().
+    // JSON.parse() coerces a non-string argument via its own
+    // .toString() first, and an array of plain objects stringifies to
+    // the literal text "[object Object]" — confirmed live, this threw
+    // `SyntaxError: "[object Object]" is not valid JSON` every single
+    // time, for any real saved document, not just an edge case.
     function pushJsonToPage(json) {
         preview.runJavaScript(
-            "loadDocumentFromJson(" + json + "); " +
+            "loadDocumentFromJson(" + JSON.stringify(json) + "); " +
             "window.__lastSavedDocumentJson = JSON.stringify(collectDocumentForSave());")
     }
 
@@ -473,6 +493,25 @@ ApplicationWindow {
                 preview.forceActiveFocus()
                 if (!didAutoLoad) {
                     didAutoLoad = true
+                    // Bug fix, 2026-12-10 (found by bin/test-live, which
+                    // this comment exists specifically to explain):
+                    // establish the dirty-check baseline against the
+                    // document's OWN actual starting state (a bare
+                    // "[{type:pending}]" on a true first-ever launch,
+                    // with nothing to auto-load below) before maybe
+                    // overwriting it with a loaded file's content.
+                    // Without this, window.__lastSavedDocumentJson stays
+                    // undefined forever on a document that's never been
+                    // saved/opened even once, and
+                    // checkDirtyThenQuitOrPrompt()'s own
+                    // "!= (baseline || '')" comparison then always
+                    // reports dirty (a nonempty collectDocumentForSave()
+                    // against the empty-string fallback) — confirmed
+                    // live: Ctrl+Q on a freshly launched, completely
+                    // untouched document showed the "Unsaved changes"
+                    // prompt every time, never the immediate-quit path.
+                    preview.runJavaScript(
+                        "window.__lastSavedDocumentJson = JSON.stringify(collectDocumentForSave());")
                     if (backend.lastDocumentPath !== "") {
                         var json = backend.loadDocument(backend.lastDocumentPath)
                         if (json !== "") pushJsonToPage(json)

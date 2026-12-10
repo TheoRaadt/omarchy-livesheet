@@ -5290,3 +5290,76 @@ below was verified by building (`bin/build`), running the backend tests
     Matrices row, and the inline-completion candidate list
     (`BUILTIN_FUNCTION_NAMES`) — the same three places every other
     multi-letter builtin name in this file is listed.
+
+- **2026-12-10 — New permanent live regression suite: `bin/test-live`.**
+  Requested by the manager so a future session can run one command
+  after any change and know at a glance whether something broke,
+  including the class of bug `bin/test` (the QtTest C++ suite) cannot
+  see at all: a native-dialog-only or Qt/QML-shell-only regression. A
+  completely separate, additive script — never touches `bin/test`.
+  - Drives the REAL COMPILED `build/livesheet` end to end (not just
+    `src/notebook.html` standalone): every line type, every documented
+    keyboard shortcut, every F1-listed builtin function, the whole F2
+    insertion menu, spell check, and the native Save/Open/Export/quit-
+    prompt dialogs that only exist in the compiled shell. 229 checks
+    total, organized to mirror the F1 help overlay's own categories.
+    Tooling per `livesheet-live-verify`: CDP (`Runtime.evaluate`,
+    `Input.dispatchKeyEvent`) for everything that can go through the
+    page, `wtype`+`hyprctl` only for the native-dialog flows that
+    genuinely need a real OS-level keypress/window-focus (confirmed
+    this session that CDP-synthesized events do not reliably reach the
+    quit-navigation flow the way a real keypress does — not an app bug,
+    just this testing environment's limit, so the native-dialog tests
+    deliberately use `wtype`, not CDP, for anything touching that path).
+  - Anti-drift by construction where practical: reads the app's own
+    live source-of-truth tables (`GREEK_LOWER`/`GREEK_UPPER`, every
+    discovered F2 `data-action` kind, the evaluator's own builtin-name
+    list) rather than a second hardcoded copy, so a newly added Greek
+    letter, F2 item, or builtin automatically gets covered (or flagged
+    as a gap) without the suite itself needing an edit.
+  - **Found and fixed a real, previously-undiscovered bug in
+    `src/Main.qml` while building this**: `pushJsonToPage()` (the
+    function behind BOTH the Ctrl+Shift+P Open dialog and the
+    auto-load-last-document-on-startup path) spliced the raw JSON text
+    read off disk directly into a `runJavaScript()` source string
+    unquoted — `"loadDocumentFromJson(" + json + ")"` — instead of
+    passing it as a properly `JSON.stringify()`-escaped string
+    argument the way `saveToPath()` already correctly does for the
+    identical need a few lines away. The unquoted splice made the JS
+    engine evaluate the file's `[{...}]` text as a literal JS ARRAY
+    EXPRESSION, which `loadDocumentFromJson(jsonString)` then passed
+    straight into `JSON.parse()` — and `JSON.parse()` coerces a
+    non-string argument via its own `.toString()` first, so an array
+    of plain objects always stringified to the literal text
+    `"[object Object]"`, throwing `SyntaxError: "[object Object]" is
+    not valid JSON` on every single real saved document, not just an
+    edge case. In other words: opening ANY previously-saved file, and
+    auto-loading the last session's document on startup, were both
+    silently completely broken. Confirmed by directly replaying the
+    exact buggy concatenation over CDP against a real instance
+    (reproduced the identical `SyntaxError`), then confirmed the fix
+    (wrapping `json` in `JSON.stringify()` before embedding) resolves
+    it, by real end-to-end save-then-reopen round-trips through the
+    compiled app.
+  - Along the way, also found and fixed a real baseline-initialization
+    bug in the same file's `onLoadingChanged` handler: on a genuinely
+    first-ever launch (nothing ever saved/opened), `window.
+    __lastSavedDocumentJson` was never set, so `checkDirtyThenQuitOr
+    Prompt()`'s dirty check always came back true — Ctrl+Q on a
+    completely untouched document incorrectly showed the "Unsaved
+    changes" prompt instead of quitting immediately. Fixed by
+    initializing that baseline from the page's own
+    `collectDocumentForSave()` immediately after load, before any
+    auto-load-last-document logic runs.
+  - Confirmed the suite actually catches a real regression, not just
+    that it passes against already-correct code: reverted the
+    `pushJsonToPage()` fix above, rebuilt, re-ran — `bin/test-live`
+    failed exactly the one affected check ("Ctrl+Shift+P opens a saved
+    document, replacing the current one"), with every other check
+    (including the other 2 native-dialog checks) still passing — then
+    restored the fix, rebuilt, and reconfirmed all 229 checks green.
+  - Run it with `bin/test-live` (rebuilds first) or `bin/test-live
+    --no-build` (uses the existing `build/livesheet` as-is);
+    `bin/test-live --only-native` skips straight to the native-dialog
+    sections for a much faster inner loop while iterating on just
+    those.
