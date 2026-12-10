@@ -1900,3 +1900,28 @@ the ones below already were.
      fallback is already "do nothing, move on" doesn't need a new case
      just because a new type exists; check what the actual fallback
      does before assuming every dispatcher needs touching.
+- **2026-12-09** — Built `zeros(n)`/`zeros(m,n)`/`eye(n)` matrix
+  constructors. Checked this evaluator for any existing precedent of
+  one maintained function getting a second, separately-implemented
+  alternate name before deciding `eye`'s own treatment — found none
+  (the `\gcd`/`\operatorname{lcm}` dual dispatch some earlier work left
+  a comment pointing at is a MathQuill-token-collision workaround for
+  the SAME name rendering two different ways, not a genuine alternate-
+  name case) — so `eye` is a bare alias straight onto
+  `callScalarToMatrixFn(identityOf)`, zero new matrix-building logic,
+  on the reasoning that an unprecedented design question defaults to
+  the simplest option that can't let two "same meaning" names drift
+  apart later. Also confirmed this file's existing argument-count
+  helpers (`callScalarToMatrixFn`/`callScalarFn2`/`callStatFn2`/...)
+  are all FIXED-arity — none supports an optional second argument — so
+  `zeros(n)` / `zeros(m,n)`'s genuinely variable arity needed a new
+  dedicated helper (`parseZerosCall()`) rather than reusing or
+  generalizing an existing one; it parses the first scalar
+  unconditionally and only tries to eat a second one if a `,` is
+  actually there, calling `zerosOf(n, n)` for the one-argument form so
+  `zerosOf()` itself stays a plain two-argument function with no
+  internal arity branching. Confirmed empirically (throwaway MathField
+  harness, same method as every other builtin here) that neither
+  "zeros" nor "eye" collides with MathQuill's native
+  `autoOperatorNames` table before wiring up dispatch — both come back
+  as plain typed letters, same tier as `identity`/`floor`/`mean`/etc.

@@ -20,4 +20,13 @@ package() {
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/livesheet.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/livesheet.svg"
   install -Dm644 "$startdir/livesheet.desktop" "$pkgdir/usr/share/applications/livesheet.desktop"
+  # Spell-check dictionaries (TODO.md's spell-check bug fix, 2026-12-09) —
+  # see bin/build's own comment for the full story. Installed to
+  # /usr/share/livesheet/dictionaries specifically (not left to Chromium's
+  # own default app-dir-relative search, which would resolve to the
+  # wrong, non-FHS /usr/bin/qtwebengine_dictionaries for a real package);
+  # main.cpp points QtWebEngine at this exact path when it exists.
+  for dict in src/dictionaries/*.bdic; do
+    install -Dm644 "$dict" "$pkgdir/usr/share/livesheet/dictionaries/$(basename "$dict")"
+  done
 }

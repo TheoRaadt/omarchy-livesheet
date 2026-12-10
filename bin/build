@@ -8,4 +8,28 @@ cd "$ROOT/build"
 qmake6 "$ROOT/livesheet.pro"
 make -j"$(nproc)"
 
+# Spell-check dictionaries (TODO.md's spell-check bug fix, 2026-12-09):
+# QtWebEngine ships NO .bdic dictionary files at all on Arch/Omarchy (no
+# bundled dictionaries package, and unlike a full Google Chrome build,
+# open-source QtWebEngine has no automatic online-download fallback for
+# them) — Main.qml's WebEngineProfile spellCheckEnabled/spellCheckLanguages
+# were correctly wired up but had nothing to actually check against.
+# src/dictionaries/*.bdic are pre-generated (hunspell's own en_US/nl
+# dictionaries converted via Qt's own qwebengine_convert_dict — see
+# PROGRESS.md for the exact commands) and committed directly, so building
+# from a clean checkout never needs hunspell installed as a build
+# dependency. Copied here (not referenced from resources.qrc) because
+# QtWebEngine's dictionary loader needs a real filesystem path — it can't
+# read Qt's qrc: virtual filesystem — and to
+# "$ROOT/build/qtwebengine_dictionaries", because that's Chromium's own
+# default search location for a not-yet-installed binary (<app executable
+# dir>/qtwebengine_dictionaries — confirmed via QtWebEngine's own
+# startup log line "paths were searched for Qt WebEngine dictionaries").
+# A real packaged install (pkgbuild/PKGBUILD) instead ships these to
+# /usr/share/livesheet/dictionaries and main.cpp points QtWebEngine at
+# that path explicitly, since the default app-dir-relative search would
+# otherwise resolve to the wrong, non-FHS /usr/bin/qtwebengine_dictionaries.
+mkdir -p "$ROOT/build/qtwebengine_dictionaries"
+cp "$ROOT/src/dictionaries/"*.bdic "$ROOT/build/qtwebengine_dictionaries/"
+
 echo "Built $ROOT/build/livesheet"

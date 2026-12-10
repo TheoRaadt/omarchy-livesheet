@@ -5052,3 +5052,241 @@ below was verified by building (`bin/build`), running the backend tests
     flow at its natural size when under `#notebook`'s own 820px cap,
     plus a visible focus highlight when the image line is directly
     focused.
+
+- **2026-12-09 — Debugger-done: fixed the quit-time Save/Don't Save/
+  Cancel prompt no longer appearing (app quit directly instead).**
+  User-reported same day. The manager's own TODO.md hypothesis (one of
+  the two dirty-tracking variables documented 2026-12-05 had gone out
+  of sync) was investigated and ruled out — both variables and the
+  dirty-check logic itself (comparing `collectDocumentForSave()`
+  against `window.__lastSavedDocumentJson`) were working exactly as
+  designed. **Real root cause**: `Main.qml`'s `ApplicationWindow` had
+  no `onClosing` handler at all — the ONLY path that ever reached the
+  dirty-check/prompt logic was the in-page Ctrl+Q shortcut's
+  `"livesheet:quit"` fake-navigation. Any other way of closing the
+  window (the title-bar/X button, a window-manager close keybind — a
+  real xdg-shell "close" request, not a literal Ctrl+Q keystroke)
+  bypassed it entirely and fell through to `ApplicationWindow`'s
+  default close handling, which just quits. Confirmed live: Hyprland's
+  own graceful close dispatch (`hl.dsp.window.close`) on a document
+  with real unsaved edits quit immediately with no prompt, while Ctrl+Q
+  on the identical unsaved state correctly showed it.
+  - **Fix**: added `onClosing`, and factored the shared "ask the page
+    if it's dirty, then either prompt or quit" logic (previously
+    inlined in the `"livesheet:quit"` branch) into one
+    `checkDirtyThenQuitOrPrompt()` function called from both places.
+  - **A second, self-caught regression in the first attempt**: a naive
+    `onClosing` that unconditionally vetoed the close and re-ran the
+    dirty check hung the app indefinitely (~80% CPU, confirmed via
+    `ps`) on a perfectly clean document's Ctrl+Q, which should have
+    quit instantly. Root cause: `Qt.quit()` itself also requests this
+    window to close, re-firing `onClosing` — an unconditional veto
+    fights its own quit forever. Fixed with a `property bool
+    reallyQuitting` guard, set `true` immediately before every one of
+    the three `Qt.quit()` call sites in the file (the quit-confirm
+    dialog's "Don't Save" button, the post-save-then-quit callback, and
+    `checkDirtyThenQuitOrPrompt()`'s own clean-document case) and
+    checked at the top of `onClosing` to let the second,
+    `Qt.quit()`-induced close request through normally. Confirmed this
+    was a genuine NEW regression (not pre-existing) by `git stash`-ing
+    the fix, rebuilding, and re-running the identical scenario against
+    the pre-fix code, which quit correctly.
+  - **Verified live** (real compiled `build/livesheet`, Hyprland
+    `hl.dsp.window.close` for the window-manager-close path and the
+    in-page Ctrl+Q shortcut for the other, `ps`-based process-liveness
+    checks throughout rather than trusting any single screenshot): all
+    4 combinations (clean/dirty document × Ctrl+Q/window-manager-close)
+    now behave correctly — a clean document quits immediately either
+    way, a dirty document shows the Save/Don't Save/Cancel prompt
+    either way, and each of the three buttons still quits/saves/cancels
+    correctly afterward. `bin/build` succeeds with no new warnings.
+
+- **2026-12-09 — Debugger-done: spell check (English + Dutch) — the
+  real, visually-confirmed fix for the gap the 2026-12-09 "Manager-
+  done" entry above had already flagged as unconfirmed.** That entry's
+  own speculation ("Chromium normally fetches a missing language's
+  dictionary over the network on first use") turned out to be
+  incorrect for this build: confirmed via `strings` on
+  `libQt6WebEngineCore.so` that Qt6 WebEngine as packaged here ships
+  ZERO `.bdic` dictionary files of its own and has NO online-download
+  fallback at all (unlike a full Google Chrome build) — it only ever
+  reads whatever `.bdic` files already exist locally, by default at
+  `base::DIR_APP_DICTIONARIES` (confirmed via a `journalctl` log line
+  naming the exact searched path: `<app dir>/qtwebengine_dictionaries`,
+  which didn't exist). **Root cause**: `spellCheckEnabled`/
+  `spellCheckLanguages` were correctly wired up in `Main.qml` the whole
+  time — there was simply nothing on disk for either locale to check
+  against, on this machine or (per the above) by design on any machine
+  running this same QtWebEngine package, not just this one.
+  - **Fix**: generated real `en-US.bdic`/`nl.bdic` dictionaries (no
+    root/system-package-install needed): downloaded the
+    `hunspell-en_us`/`hunspell-nl` Arch packages directly via `pacman
+    -Sp`'s own URLs + `curl`/`tar`, extracted their `.dic`/`.aff`
+    pairs, and ran Qt's own `qwebengine_convert_dict` tool (ships with
+    `qt6-webengine`) to produce the `.bdic` files. Committed them
+    directly into the repo at `src/dictionaries/en-US.bdic`/`nl.bdic`
+    (692459/1920222 bytes) rather than regenerating them at build time,
+    so a fresh checkout never needs `hunspell`/root access as a build
+    dependency. `bin/build` now copies them to
+    `build/qtwebengine_dictionaries/` after `make` (Chromium's own
+    default search path for a not-yet-installed binary).
+    `pkgbuild/PKGBUILD`'s `package()` instead installs them to
+    `/usr/share/livesheet/dictionaries` (the default app-dir-relative
+    search would otherwise resolve to the wrong, non-FHS
+    `/usr/bin/qtwebengine_dictionaries` for a real installed package,
+    since the binary itself installs to `/usr/bin/livesheet`); `src/
+    main.cpp` sets `QTWEBENGINE_DICTIONARIES_PATH` to that installed
+    path, but only when it actually exists on disk (the env var is a
+    full override of Chromium's search path, not an addition to it, so
+    setting it unconditionally would have broken the dev-build case,
+    which relies on the untouched default).
+  - **Verified live, visually** (the one thing explicitly NOT confirmed
+    before): launched the real, freshly-`bin/build`'t `build/livesheet`
+    (dictionaries arriving purely via the new build-script step, not a
+    manual copy) and typed deliberately misspelled English and Dutch
+    text into a heading and a text-field line. A `grim` screenshot
+    (after an earlier false negative from screenshotting the WRONG
+    Hyprland output entirely — this machine has two monitors, and the
+    livesheet test window was on the second one — confirmed via
+    `hyprctl monitors -j`/`hyprctl clients -j`'s own `monitor` field
+    before retrying) showed the characteristic red squiggly underline
+    under every deliberately misspelled word in both languages
+    ("incorrecly", "misspeled", "wrod" in English; "foutievle",
+    "typefuoten" in Dutch), and NOT under any correctly-spelled word.
+  - **Known limitation, deliberately accepted**: the
+    `QTWEBENGINE_DICTIONARIES_PATH`-override branch in `main.cpp`
+    (the packaged-install case) could only be verified by code review,
+    not a live run — this dev machine has no passwordless `sudo`, so
+    `/usr/share/livesheet/dictionaries` could not actually be created
+    to exercise that branch for real. The dev-build path (`bin/build`
+    → `build/qtwebengine_dictionaries/`) IS fully live-verified, per
+    above.
+
+- **2026-12-09 — Debugger-done: fixed the heading/title trigger
+  ("`# `" etc.) no longer converting a line once it's been typed into
+  and deleted back to empty.** User-reported same day. **Root cause**:
+  `wirePendingInput()`'s bare-trigger-character dispatch (`"#"`→
+  heading, `"["`→matrix, `"{"`→program, `"@"`→graph, `'"'`→text) is
+  gated on `line.type === "pending"` — but typing any real character
+  into a line immediately converts it to `"math"` (via this same
+  dispatcher's own catch-all fallthrough) and nothing ever converted
+  it back once the user deleted all the way back to empty, leaving the
+  line permanently stuck as an empty, untriggerable `"math"` line.
+  Matrix/program lines already had the equivalent fix
+  (`revertToPending()`/`revertProgramToPending()`, called from their
+  own `deleteOutOf` handlers the instant their one remaining
+  cell/statement empties) — a plain math/graph line's `deleteOutOf`
+  never had the matching call.
+  - **Fix**: `revertToPending()` (previously matrix-only) now also
+    clears `line.mathField`, and `convertToMath()`'s own `edit` handler
+    calls it (deferred via `setTimeout`, to avoid reentrant DOM surgery
+    from inside MathQuill's own keystroke call stack or this file's
+    buffered-paste-replay loop) whenever the field's `latex()` becomes
+    `""` — re-checking `line.type`/`line.mathField === mathField`/
+    `latex() === ""` again once deferred, in case the line was removed,
+    re-converted, or retyped into before the deferred callback runs.
+    Reuses `focusLine(revertToPending(line), true)` — the exact pattern
+    `matrixDeleteOutOf()` already uses — so the caret actually lands in
+    the new pending div rather than nowhere.
+  - **Verified live** (real `Input.dispatchKeyEvent` keystrokes against
+    a served copy over CDP): typed real content into a line, deleted it
+    back to empty, typed `"# "` — correctly converted to a heading, as
+    reported. Regression-checked: (a) partially deleting but leaving
+    some content still doesn't revert (only a genuinely empty field
+    does); (b) a line created empty via the F2 insertion menu (never
+    typed into at all) is unaffected, since it was never non-pending to
+    begin with; (c) emptying and reusing a NON-first line behaves
+    identically; (d) matrix's own pre-existing revert-on-empty
+    mechanism is untouched and still works.
+  - **Deliberately accepted limitation**: graph lines share the
+    identical `deleteOutOf`/gap-in-principle, but were NOT fixed, since
+    the reported bug's own natural reproduction path (typing plain
+    content, then deleting it) always produces a `"math"`-typed line
+    first (`wirePendingInput()`'s catch-all), never a `"graph"` one
+    directly — there is no way to reach the reported symptom via a
+    graph line, so fixing it there would be unrequested, unverified
+    scope creep rather than part of this fix.
+
+- **2026-12-09 — Debugger investigated: "can't insert a line above a
+  graph line that's first in the document" — does NOT reproduce; no
+  code change made.** User-reported same day; TODO.md's own filed
+  hypothesis ("a graph line has no text-field/MathQuill root for
+  `cursorAtFieldRoot()`/`cursorAtLineLeftEdge()` to recognize") is
+  factually incorrect and contradicted by both the code and this very
+  file's own existing record: `cursorAtLineLeftEdge()` has included
+  `line.type === "graph"` in the exact same branch as `"math"` since
+  the function's own introduction (2026-12-07's "full Word-parity
+  editing audit", already committed well before this bug was filed),
+  and that session's own verification (see the "2026-12-07 — Fixed
+  Enter at the start of the first line" entry above) explicitly lists
+  "first-line ... graph (`x^2`) ..." among the cases tested and
+  confirmed working at the time.
+  - Re-verified independently, from scratch, against the current
+    `build/livesheet` (not just trusting the old record) via real
+    `Input.dispatchKeyEvent` keystrokes through
+    `QTWEBENGINE_REMOTE_DEBUGGING`, across 4 distinct realistic
+    reproductions: (1) a freshly live-typed graph line with content,
+    `Home` then `Enter`; (2) a freshly live-typed, still-EMPTY graph
+    line, `Enter` with no `Home` needed; (3) a 2-line document with the
+    graph first, navigating UP into it via a real `ArrowUp` from the
+    line below, then `Home`/`Enter`; (4) a document restored via
+    `loadDocumentFromJson()` (the Open/startup-auto-load path, as
+    opposed to live-typing the line into existence) whose only line is
+    a graph. All four correctly produced a new blank `"pending"` line
+    inserted BEFORE the graph line, with the graph line's own content/
+    cursor/focus left exactly where it was — the exact behavior the
+    bug report says is missing.
+  - **Conclusion surfaced to the manager, not silently closed as a
+    guess**: no defect was found to fix. Either the user's report
+    reflects something this investigation didn't reproduce (a
+    different action than "Home/navigate-to-start then Enter", or a
+    transient/environment-specific issue), or it was filed without
+    re-checking against the already-shipped 2026-12-07 fix. Worth
+    asking the user what exact steps they took, since none of the four
+    natural reproductions attempted here showed the reported symptom.
+
+- **2026-12-09 — Frontend-done: `zeros(n)`/`zeros(m,n)`/`eye(n)` matrix
+  constructors.** User-requested same day. Ordinary builtins in
+  `evaluateLatex()` (not a new line type, not restricted to appearing
+  right after `:=`) — `zeros(n)` an n×n all-zeros matrix, `zeros(m,n)`
+  an m×n one, `eye(n)` an n×n identity. `eye` is a deliberate plain
+  alias onto the existing `identity(n)` implementation
+  (`callScalarToMatrixFn(identityOf)`), not a second maintained copy —
+  checked first for any existing precedent of this evaluator supporting
+  an alternate name as two separate implementations (none found;
+  `\gcd`/`\operatorname{lcm}`'s dual dispatch is a MathQuill-token-
+  collision workaround for the *same* name, not an alternate-name
+  case), so a bare alias is both simplest and avoids the two names ever
+  silently drifting apart. `zeros` needed its own new call-shape helper
+  (`parseZerosCall()`) since every existing argument-count helper in
+  this file has a fixed arity and none supports an optional second
+  argument; `zeros(n)` is handed through as `zerosOf(n, n)` so
+  `zerosOf()` itself only ever deals with the two-argument case.
+  - Checked empirically (a throwaway MathField, same method as every
+    other builtin in this file): neither "eye" nor "zeros" collides
+    with MathQuill's native `autoOperatorNames` table — both come back
+    as plain typed letters, so both get the same literal-substring-
+    gated-on-"(" dispatch every other multi-letter builtin name here
+    uses.
+  - Verified with a Node-level test of the extracted pure evaluator
+    logic (`zeros(3)`/`zeros(2,3)`/`zeros(1,4)`/`eye(4)` producing the
+    correct matrix values; `eye(3)` producing the exact same result as
+    `identity(3)`; `zeros(0)`/`zeros(2.5)`/`zeros(-1,2)`/`eye(0)`/
+    `zeros()` all throwing; `zeros(2)+eye(2)` correctly usable inside
+    an arithmetic expression, not just standalone) — 11/11 passed.
+  - Live-verified against the real running `src/notebook.html` (a
+    freshly isolated headless-Chromium instance over CDP, confirmed
+    distinct PID/profile from the real desktop browser before use, per
+    this project's own standing lesson on that): `zeros(3)=`,
+    `zeros(2,3)=`, and `eye(4)=` each rendered the correct matrix
+    (read back cell-by-cell via `.matrix-cell` DOM nodes, not just
+    eyeballed — `eye(4)` confirmed as exactly the 4×4 diagonal-1s
+    pattern); `zeros(2)+eye(2)=` confirmed the constructors compose in
+    an ordinary expression; `zeros(0)=` and `eye()=` (missing argument)
+    each produced this project's existing visible "⚠ ..." error widget
+    (`appendErrorResult()`), not a silent no-op or an unhandled JS
+    exception.
+  - Added `zeros`/`eye` to the F1 help table, the F2 insertion menu's
+    Matrices row, and the inline-completion candidate list
+    (`BUILTIN_FUNCTION_NAMES`) — the same three places every other
+    multi-letter builtin name in this file is listed.

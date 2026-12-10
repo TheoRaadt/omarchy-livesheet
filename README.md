@@ -29,10 +29,11 @@ Inside a math field:
   a single Greek letter (see Greek letters below) — a two-letter name
   like `KA:=` doesn't become a definition at all, it's just typed as
   literal text. For a compound name, use a subscript instead:
-  `K_A:=5` or `F_1:=10` (the subscript itself must be a single letter
-  or a plain integer — `K_max` or a nested subscript like `K_{A_1}`
-  doesn't count). `K` and `K_A` are two completely independent names,
-  not a "K with a sub-part A" relationship.
+  `K_A:=5`, `F_1:=10`, or `K_rate:=2` (the subscript itself must be a
+  single letter, a plain integer, or a plain multi-letter word — a
+  nested subscript like `K_{A_1}` still doesn't count). `K` and `K_A`
+  are two completely independent names, not a "K with a sub-part A"
+  relationship.
 - The same shortcut also defines a single-letter **function** of one or
   more single-letter parameters, e.g. `f(x):x^2+4` renders as
   `f(x) := x^2 + 4`, or `f(x,y):\sqrt{x^2+y^2}` renders as
@@ -185,6 +186,12 @@ a **named matrix** is a real value later lines can use:
   `solve(A, b)` solves the linear system `Ax = b` for a named matrix
   `A` and column vector `b` — which call you get depends on whether
   the second argument is already a matrix-bound variable
+- `roots(expr, x, a, b)` finds every **real** root of `expr` (any
+  expression in `x`, not restricted to polynomials) within the closed
+  interval `[a, b]` — sign-change bracketing plus bisection, returned
+  as a new column matrix, one root per row. Misses a root of even
+  multiplicity (e.g. `(x-2)^2` never changes sign) and any complex
+  roots — both out of scope for v1
 - `mean(A)`, `median(A)`, `mode(A)`, `variance(A)` (population,
   divide-by-`n`), `stdev(A)`, `min(A)`, `max(A)`, `range(A)` (`max(A) -
   min(A)`), `quantile(A, p)` (`p` in `[0,1]`), `percentile(A, p)` (`p`
@@ -292,6 +299,11 @@ X-Y plot) starts a **graph** instead of a math field:
   plotted image — turning sampled points into an actual embedded plot in
   the `.tex`/`.pdf` output would need a real plotting package (e.g.
   `pgfplots`), which is out of scope here
+- `vectorfield(P, Q)`, with `P(x,y)`/`Q(x,y)` two previously-defined
+  functions, plots a **vector field** instead: a grid of unit-length
+  arrows over the same fixed domain, each pointing in the field's
+  direction at that point (magnitude is deliberately not encoded in
+  arrow length, to keep the grid readable)
 
 Typing `d`, `/`, `d`, a variable name, then the expression to
 differentiate (in Leibniz notation, e.g. `d/dx(x^2)` — the `/` opens an
@@ -411,35 +423,62 @@ to it, e.g. `5*kg` or `3ft`:
   results — plain numbers, matrix entries, and statistics still show
   their ordinary unformatted value
 
-`"` at the start of a line starts a **text field** — plain prose with
-any number of live, embedded math regions in it (Mathcad's own
-text-region convention), e.g. "Given radius `r:=5`, area is
-`A:=\pi r^2` which gives `A=` when evaluated." all on one line:
+`"` at the start of a line, or `Ctrl+Shift+4` from anywhere, starts a
+**text field** — plain prose with any number of live, embedded math
+regions in it (Mathcad's own text-region convention), e.g. "Given
+radius `r:=5`, area is `A:=\pi r^2` which gives `A=` when evaluated."
+all on one line:
 
-- Type directly into the prose the same way you would a heading —
-  there's no rich formatting (bold/italic/lists), just plain text
+- Type directly into the prose the same way you would a heading — no
+  rich formatting (bold/italic/lists), just plain, spell-checked (see
+  below) text that can also span multiple visual lines
+- `Shift+Enter` inserts a line break within the prose without finishing
+  the field (plain `Enter` still finishes the whole field and starts a
+  new notebook line below it, same as every other line type); `Tab`
+  inserts a literal tab character (word-processor convention — it
+  indents, it doesn't navigate)
 - `Ctrl+Shift+M` inserts a live math field at the cursor, wherever it
   is — inside the prose (splitting it there) or right after an
   existing math region. That field supports exactly the same `:=`,
-  function-definition, and `=` evaluation an ordinary math line does
+  function-definition, and `=` evaluation an ordinary math line does,
+  and its own `Tab`/arrow keys still navigate between regions (only a
+  plain-prose segment's `Tab` was repurposed to indent)
 - A `:=` typed into one region is visible to any later region on the
   **same** line, and to every line below it — document order, left to
   right, same rule an ordinary math line's definitions already follow
-- **Tab** / **Shift+Tab**, or the **arrow keys** at a segment's edge,
-  move between the text and math regions, stepping out to the
-  notebook line before/after at the outer edge — same convention
-  matrix cells already use
+- The **arrow keys** at a segment's edge move between the text and math
+  regions, stepping out to the notebook line before/after at the outer
+  edge
 - **Backspace** right after a math region steps into it first, rather
   than deleting it outright — only once that region is actually empty
   does a further Backspace remove it (merging the surrounding text
   back together). Backspace at the very start of an otherwise-empty
   text field removes the whole line, same as any other empty line
-- **Enter** finishes the text field and starts a new line below it,
-  the same as every other line type — this is one notebook line, not
-  a multi-paragraph block
 - Exported as plain text with each math region wrapped as inline LaTeX
   math (`\(...\)`), in reading order — not its evaluated result,
   same convention a plain math line's export already follows
+
+Headings and text-field prose are spell-checked as you type (English
+and Dutch, both active at once — a word has to be misspelled in
+*both* dictionaries to get underlined), the same way any native text
+field would be. Math/matrix/program fields are never spell-checked —
+there's no prose there to check.
+
+Pasting an image (PNG/JPEG/GIF), or `Ctrl+Shift+5` from anywhere to
+open a file picker instead, inserts it as its own line right after
+whichever line is focused:
+
+- An image line is **atomic** — no caret, no partial content.
+  `Backspace`/`Delete` while it's the line directly focused removes it
+  outright; arrow keys step to the line before/after it, same as every
+  other line type's outer-edge navigation
+- Any format other than PNG/JPEG/GIF (SVG, BMP, WebP, ...) is rejected
+  with a brief on-screen notice — nothing gets inserted, and an
+  ordinary text paste is completely unaffected either way
+- Stored as base64 directly inside the save file (not a path reference)
+  so a saved document stays a single, portable file, and included in
+  PDF/LaTeX export too — written out as a sibling image file next to
+  the `.tex`/`.pdf` and referenced via `\includegraphics`
 
 `F1` opens an in-app **keyboard reference** — a compact cheat sheet
 covering every section above as key→action tables, docked to the right
@@ -473,8 +512,10 @@ untouched.
 
 | Key      | Action   |
 |----------|----------|
-| `Ctrl+S` | Export   |
-| `Ctrl+Q` | Quit     |
+| `Ctrl+S` | Save (to the native JSON file; a dialog the first time, silent after) |
+| `Ctrl+Shift+S` | Export to `.tex`/`.pdf` |
+| `Ctrl+Shift+P` | Open a saved file |
+| `Ctrl+Q` | Quit (prompts Save/Don't Save/Cancel if there are unsaved changes) |
 | `Ctrl+L` | Toggle a dark sheet look (vs. the default white-paper/black-ink) — session-only, not remembered between launches |
 | `F1`     | Open/close the keyboard reference |
 | `F2`     | Open/close the clickable insertion menu (independent of `F1`) |
@@ -482,6 +523,8 @@ untouched.
 | `Ctrl+Shift+1` | On an empty line: convert to a Title heading (layout-independent alternative to `# `) |
 | `Ctrl+Shift+2` | On an empty line: convert to a Paragraph heading (layout-independent alternative to `## `) |
 | `Ctrl+Shift+3` | On an empty line: convert to a Subparagraph heading (layout-independent alternative to `### `) |
+| `Ctrl+Shift+4` | Start a text field, from anywhere (layout-independent alternative to `"`) |
+| `Ctrl+Shift+5` | Insert an image via a file picker, from anywhere (the other way in is pasting one) |
 | `Ctrl+Shift+I` | Insert an indefinite-integral template |
 | `Ctrl+Shift+R` | Inside a program block: insert a `for` loop |
 | `Ctrl+Shift+W` | Inside a program block: insert a `while` loop |
@@ -490,8 +533,11 @@ untouched.
 | `Ctrl+Shift+T` | Inside a program block: insert `continue` |
 | `Ctrl+Shift+E` | Inside a program block: insert `return` |
 | `Ctrl+Shift+M` | Inside a text field: insert a live math region at the cursor |
+| `Shift+Enter` | Inside a text field's prose: insert a line break without finishing the field |
+| `Shift+Home`/`Shift+End` | Jump to the notebook's first/last line |
 | `Shift+↓`/`Shift+↑` | Select a run of whole consecutive lines |
-| `Ctrl+C` (with 2+ lines selected) | Copy the selected lines to the system clipboard as text — for pasting elsewhere (a bug report, a chat), not for pasting back into the notebook |
+| `Alt+Shift+←`/`Alt+Shift+→` | Select a range of text within and across pending/heading lines (finer-grained than the whole-line selection above) |
+| `Ctrl+C` (with a selection active) | Copy the selection to the system clipboard as readable text — for pasting elsewhere (a bug report, a chat), not for pasting back into the notebook |
 | `PageDown`/`PageUp` | Scroll about one screenful and refocus whichever line lands near the top |
 
 ### Greek letters
@@ -523,11 +569,20 @@ misevaluate instead of failing loudly.
 | `Ctrl+Shift+D` | Δ | | `Ctrl+Shift+U` | Υ | | `Ctrl+Shift+Y` | Ψ |
 | `Ctrl+Shift+Q` | Θ | | `Ctrl+Shift+L` | Λ | | `Ctrl+Shift+O` | Ω |
 
-## Export
+## Save, open, and export
 
-`Ctrl+S` opens a small dialog to export the whole notebook — headings as
-LaTeX sectioning commands, math lines as centered display equations — to a
-`.tex` file, or straight to a compiled `.pdf` via `pdflatex`.
+`Ctrl+S` saves the whole notebook to a native, round-trippable JSON file
+(a dialog the first time, the same path silently after); `Ctrl+Shift+P`
+opens one back up. Quitting (`Ctrl+Q`) with unsaved changes prompts
+Save/Don't Save/Cancel first. The last file used reloads automatically
+the next time the app starts.
+
+`Ctrl+Shift+S` opens a small dialog to export the notebook instead —
+headings as LaTeX sectioning commands, math lines as centered display
+equations, inserted images as `\includegraphics` — to a `.tex` file, or
+straight to a compiled `.pdf` via `pdflatex`. Export is a one-way,
+read-only snapshot; it's `Ctrl+S`'s save file that's the real, editable
+document.
 
 ## Build
 
@@ -542,9 +597,9 @@ Requires `qt6-base`, `qt6-declarative`, `qt6-webengine`, `qt6-wayland`,
 
 ## Notes
 
-This app skips Omarchy's usual translation layer (`qsTr`/i18n catalogs) and
-the quit-confirmation-on-unsaved-work convention for now — it's a
-single-user tool, not a published app, so keeping scope down took priority.
-The live theme accent (`Theme`) is still followed. The whole notebook lives
-in the WebEngineView (`src/notebook.html`); Qt/QML only hosts the window
-and handles file export.
+This app skips Omarchy's usual translation layer (`qsTr`/i18n catalogs) —
+it's a single-user tool, not a published app, so keeping scope down took
+priority. The live theme accent (`Theme`) is still followed. The whole
+notebook lives in the WebEngineView (`src/notebook.html`); Qt/QML only
+hosts the window and handles native save/open/export and the spell
+checker's own dictionaries.

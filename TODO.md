@@ -8,7 +8,27 @@ here — this file should only ever describe what's *not* done yet, plus
 enough design context that whoever picks an item up next doesn't have
 to re-derive decisions already made.
 
-Last updated: 2026-12-06. `PageUp`/`PageDown` navigation, subscript-
+Last updated: 2026-12-09. Also shipped 2026-12-09 (see `PROGRESS.md`):
+`zeros(n)`/`zeros(m,n)`/`eye(n)` matrix constructors (`eye` is a plain
+alias onto the existing `identity(n)` implementation); spell check
+(English + Dutch, both active at once) for headings and
+text-field prose, via QtWebEngine's profile-level spellchecker — math/
+matrix/program fields are untouched, nothing prose-like to check
+there; and embedded image insertion (paste PNG/JPEG/GIF, or
+`Ctrl+Shift+5` for a file picker), as a new atomic, non-editable line
+type, with the image stored as base64 directly in the save file for
+portability and also included in PDF/LaTeX export (a portable sibling
+image file next to the `.tex`/`.pdf`, referenced via
+`\includegraphics`). Both resolved via the user's own explicit
+sign-off on the open product questions (insertion method, storage
+format, export scope) before either was built, and both built as one
+parallel two-agent batch against a data contract agreed ahead of time,
+independently re-verified by the manager against the real compiled
+app (`bin/test`'s 3 new image-export cases, a real `pdflatex` compile
+confirmed via `pdfimages -list` to actually contain the image, and the
+live-verified notebook.html half).
+
+`PageUp`/`PageDown` navigation, subscript-
 based compound names (`K_A`, `F_1`), the inline/unnamed matrix
 literal (`2*[k,-k;-k,k]=`), the `F2` clickable insertion menu,
 `odesolve` Phase 1 (numerical ODE solving, any order), a fix for

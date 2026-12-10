@@ -3,6 +3,7 @@
 // inside Main.qml's WebEngineView; this file just boots the window and
 // hands it the two small C++ helpers (Theme, Backend) it needs.
 
+#include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -15,6 +16,28 @@
 #include "theme.h"
 
 int main(int argc, char *argv[]) {
+    // Spell-check dictionaries (bug fix, 2026-12-09 — see bin/build's own
+    // comment for the full story of why these .bdic files exist at all).
+    // Chromium's own default dictionary search path is relative to the
+    // running executable's own directory (<app-dir>/qtwebengine_dictionaries)
+    // — exactly right for a dev build-and-run from build/ (bin/build
+    // already populates that directory), but wrong for a real installed
+    // package, where the binary lives at /usr/bin/livesheet and that
+    // default would resolve to the non-FHS /usr/bin/qtwebengine_dictionaries
+    // (pkgbuild/PKGBUILD instead installs them to
+    // /usr/share/livesheet/dictionaries). QTWEBENGINE_DICTIONARIES_PATH
+    // REPLACES the default search path rather than adding to it, so this
+    // only sets it when the installed location actually exists — leaving
+    // Chromium's own (already-correct) default alone for the dev case.
+    // Must be set before QtWebEngineQuick::initialize() below, the same
+    // "before QGuiApplication exists" ordering requirement that call
+    // already has.
+    {
+        const QString installedDictionaries = QStringLiteral("/usr/share/livesheet/dictionaries");
+        if (QDir(installedDictionaries).exists())
+            qputenv("QTWEBENGINE_DICTIONARIES_PATH", installedDictionaries.toLocal8Bit());
+    }
+
     // Required by Qt WebEngine: must run before QGuiApplication exists.
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);

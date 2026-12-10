@@ -407,3 +407,66 @@ not generic advice. Nothing here yet; this agent is new as of
   shared real settings file at all — never reset/edit the real
   `QSettings` backing store to force a test scenario when another
   instance of the app might be relying on its current contents.
+
+- 2026-12-09: `Qt.quit()` requests the CURRENT window's own close too
+  (it does not just tear down the event loop directly) — confirmed
+  while fixing the quit-time Save/Don't Save/Cancel prompt not
+  appearing. A naive `onClosing` that unconditionally does
+  `close.accepted = false` and re-runs the dirty check sends
+  `Qt.quit()` right back into `onClosing` again, forever: the app
+  survived indefinitely at ~80% CPU on a perfectly CLEAN document's
+  Ctrl+Q, which should have quit instantly with no dialog at all. Any
+  `onClosing` handler that calls `Qt.quit()` from inside itself (or
+  from a callback `onClosing` triggers, e.g. a save-then-quit flow)
+  needs an explicit guard flag (set `true` immediately before every
+  `Qt.quit()` call site, checked at the top of `onClosing` to let the
+  second, self-induced close request through unvetoed) — there is no
+  way to tell a genuine new close request from `Qt.quit()`'s own
+  apart otherwise. Separately useful technique confirmed here: when
+  unsure whether a freshly-observed bad behavior is a NEW regression
+  from the current fix-in-progress or something pre-existing,
+  `git stash push -- <file>`, rebuild, and re-run the identical
+  scenario against the pre-fix code — don't just reason about it,
+  prove it either way before moving on.
+
+- 2026-12-09: a `grim -o <output>` screenshot that keeps showing a
+  plausible-looking but WRONG window's content (not the livesheet test
+  instance at all) even right after `hyprctl activewindow -j`
+  correctly reports the right window/pid as focused is not necessarily
+  a focus-stealing/drift bug (per the existing focus-drift gotcha
+  already in `livesheet-live-verify`) — check `hyprctl monitors -j`
+  for how many outputs exist and which workspace/monitor the target
+  window's own `hyprctl clients -j` entry actually reports FIRST,
+  before assuming drift. This machine has two monitors; the livesheet
+  test window was on the second one (`DP-12`), while an earlier
+  screenshot attempt used `hyprctl monitors -j`'s array INDEX `[0]`
+  (`DP-10`) without checking it was the right output at all — every
+  screenshot taken that way showed whatever was actually on the FIRST
+  monitor (in this case, this very Claude Code session's own terminal
+  and an unrelated VS Code window), never the target app, no matter
+  how many times focus was correctly re-confirmed via `activewindow`
+  first. Fix: always cross-check the target window's own `clients
+  -j`-reported monitor/workspace against `hyprctl monitors -j` by
+  NAME, not by assuming index 0 is "the" monitor, before trusting any
+  screenshot's content as evidence either way.
+
+- 2026-12-09: don't trust a bug report's own filed hypothesis about
+  WHY something is broken, even when it's phrased as a specific,
+  plausible-sounding code-level claim (TODO.md itself asserted "a
+  graph line has no text-field/MathQuill root for
+  `cursorAtFieldRoot()`/`cursorAtLineLeftEdge()` to recognize" for a
+  "can't insert a line above a first-line graph" report) — reading the
+  actual function showed `cursorAtLineLeftEdge()` has handled
+  `line.type === "graph"` identically to `"math"` since the function
+  was introduced, and this project's OWN prior PROGRESS.md entry
+  already recorded graph as one of the types explicitly tested and
+  confirmed working for this exact scenario. Four independent,
+  realistic live reproductions through the real compiled app (typed
+  content + Home + Enter; empty field + Enter; multi-line doc + real
+  ArrowUp navigation + Home + Enter; `loadDocumentFromJson()`-restored
+  single-graph-line document + Home + Enter) all produced the correct
+  result — no defect found. A filed hypothesis that LOOKS like it
+  identifies a real gap in the code is still just a guess until the
+  actual function is read and the scenario is actually driven live;
+  surface a non-reproducing report back to whoever filed it rather
+  than inventing a change to make the ticket feel resolved.

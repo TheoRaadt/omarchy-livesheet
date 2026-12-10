@@ -841,7 +841,8 @@
         <tr><td><code>row(A,i)</code> / <code>col(A,j)</code></td><td>New matrix: just that row/column of <code>A</code> (1-indexed)</td></tr>
         <tr><td><code>dot(A,B)</code> / <code>cross(A,B)</code></td><td>Dot product (equal-length vectors) / 3D cross product (exactly 3 elements each, returns a new 3×1 matrix)</td></tr>
         <tr><td><code>norm(A)</code></td><td>Euclidean norm/magnitude of a vector</td></tr>
-        <tr><td><code>identity(n)</code></td><td>New <code>n</code>×<code>n</code> identity matrix (<code>n</code> a positive integer)</td></tr>
+        <tr><td><code>identity(n)</code> / <code>eye(n)</code></td><td>New <code>n</code>×<code>n</code> identity matrix (<code>n</code> a positive integer); <code>eye</code> is just the common alternate name for the same function</td></tr>
+        <tr><td><code>zeros(n)</code> / <code>zeros(m,n)</code></td><td>New <code>n</code>×<code>n</code>, or <code>m</code>×<code>n</code>, matrix of all zeros</td></tr>
         <tr><td><code>rank(A)</code></td><td>Matrix rank via row-echelon reduction (any shape, square or not); entries within <code>1e-12</code> of zero count as zero; rejects a matrix with unit-bearing cells</td></tr>
         <tr><td><code>eigenvals(A)</code></td><td>Eigenvalues of a <em>symmetric</em> matrix only (returns a new column matrix, largest first) — a non-symmetric matrix errors, since it could have complex eigenvalues this app doesn't support; also rejects a matrix with unit-bearing cells</td></tr>
       </table>
@@ -934,14 +935,18 @@
 
       <h3>App</h3>
       <table>
-        <tr><td><code>Ctrl+S</code></td><td>Export</td></tr>
-        <tr><td><code>Ctrl+Q</code></td><td>Quit</td></tr>
+        <tr><td><code>Ctrl+S</code></td><td>Save (native JSON file; a dialog the first time, silent after)</td></tr>
+        <tr><td><code>Ctrl+Shift+S</code></td><td>Export to .tex/.pdf</td></tr>
+        <tr><td><code>Ctrl+Shift+P</code></td><td>Open a saved file</td></tr>
+        <tr><td><code>Ctrl+Q</code></td><td>Quit (prompts Save/Don't Save/Cancel if there are unsaved changes)</td></tr>
         <tr><td><code>Ctrl+L</code></td><td>Toggle paper/dark look (session-only)</td></tr>
         <tr><td><code>F1</code></td><td>Toggle this help overlay</td></tr>
         <tr><td><code>F2</code></td><td>Toggle the clickable insertion menu — the mouse-driven twin of every construct above</td></tr>
         <tr><td><code>Esc</code></td><td>Close whichever of F1/F2's panels is open (F2 first, if both are)</td></tr>
+        <tr><td><code>Shift+Home</code> / <code>Shift+End</code></td><td>Jump to the notebook's first/last line</td></tr>
         <tr><td><code>Shift+↓</code> / <code>Shift+↑</code></td><td>Select a run of whole lines</td></tr>
-        <tr><td><code>Ctrl+C</code> (2+ lines selected)</td><td>Copy the selection to the system clipboard as text — for pasting elsewhere (a bug report, a chat), not back into the notebook</td></tr>
+        <tr><td><code>Alt+Shift+←</code> / <code>Alt+Shift+→</code></td><td>Select a finer-grained text range within/across pending/heading lines</td></tr>
+        <tr><td><code>Ctrl+C</code> (a selection active)</td><td>Copy the selection to the system clipboard as text — for pasting elsewhere (a bug report, a chat), not back into the notebook</td></tr>
         <tr><td><code>PageDown</code> / <code>PageUp</code></td><td>Scroll about one screenful and refocus whichever line lands near the top</td></tr>
       </table>
     </div>
@@ -1107,6 +1112,8 @@
         <button class="f2-item" data-action="fn" data-name="cross">cross</button>
         <button class="f2-item" data-action="fn" data-name="norm">norm</button>
         <button class="f2-item" data-action="fn" data-name="identity">identity</button>
+        <button class="f2-item" data-action="fn" data-name="eye">eye</button>
+        <button class="f2-item" data-action="fn" data-name="zeros">zeros</button>
       </div>
 
       <h3>Calculus</h3>
@@ -2383,6 +2390,39 @@
       for (var r = 0; r < nn; r++) {
         var row = [];
         for (var c = 0; c < nn; c++) row.push(r === c ? 1 : 0);
+        rows.push(row);
+      }
+      return makeMatrix(rows);
+    }
+    // eye(n) — TODO.md's "zeros/eye matrix constructors" item. Deliberately
+    // NOT a separate implementation: eye(n) is just the common MATLAB/
+    // NumPy-style alternate name for exactly the matrix identityOf() above
+    // already builds (an n×n identity), so parseAtom() below dispatches
+    // "eye" straight onto callScalarToMatrixFn(identityOf) — zero new code,
+    // and zero risk of the two names ever drifting apart. Checked first for
+    // any existing precedent of this project supporting a function's
+    // alternate name as two separate maintained implementations (none found
+    // — \gcd/\operatorname{lcm}'s dual dispatch is a MathQuill-token-
+    // collision workaround for the SAME name, not an alternate-name case);
+    // a plain alias is also simplest and least likely to let eye()/
+    // identity() silently diverge later.
+    //
+    // zeros(n) / zeros(m,n) — an n×n, or m×n, all-zeros matrix. Takes two
+    // plain scalar arguments (never a collection), same category as
+    // identityOf() above but needs its own dedicated call-shape
+    // (parseZerosCall() below) since neither existing call-shape helper
+    // supports an OPTIONAL second argument — every other builtin here has a
+    // fixed arity. zeros(n) is handed (n, n) by parseZerosCall() so this
+    // function itself only ever deals with the two-argument case.
+    function zerosOf(m, n) {
+      var mm = requireInt(m, "zeros");
+      if (mm <= 0) throw new Error("zeros: requires a positive integer");
+      var nn = requireInt(n, "zeros");
+      if (nn <= 0) throw new Error("zeros: requires a positive integer");
+      var rows = [];
+      for (var r = 0; r < mm; r++) {
+        var row = [];
+        for (var c = 0; c < nn; c++) row.push(0);
         rows.push(row);
       }
       return makeMatrix(rows);
@@ -4123,6 +4163,21 @@
         if (usesLeft) eat("\\right)"); else eat(")");
         return fn(n);
       }
+      // zeros(n) / zeros(m,n) — the one builtin here with a genuinely
+      // OPTIONAL second argument; no existing call-shape helper fits, so
+      // this is its own. Parses the first scalar unconditionally, then
+      // only tries to eat a "," + second scalar if one is actually there —
+      // zeros(n) calls zerosOf(n, n) (square), zeros(m,n) calls
+      // zerosOf(m, n) directly.
+      function parseZerosCall() {
+        var usesLeft = eat("\\left(");
+        if (!usesLeft && !eat("(")) throw new Error("expected ( after function name");
+        var m = parseExpr();
+        var n = m;
+        if (eat(",")) n = parseExpr();
+        if (usesLeft) eat("\\right)"); else eat(")");
+        return zerosOf(m, n);
+      }
       // Captures the raw, unevaluated text of one solve(...)/odesolve(...)
       // argument — up to the next top-level "," or the call's own
       // closing paren, tracking (), {}, [], and \left(/\right)/
@@ -5061,6 +5116,25 @@
         if (src.startsWith("identity", pos) && (src.startsWith("(", pos + 8) || src.startsWith("\\left(", pos + 8))) {
           pos += 8;
           return callScalarToMatrixFn(identityOf);
+        }
+        // eye(n) / zeros(n) / zeros(m,n) — TODO.md's "zeros/eye matrix
+        // constructors" item, user-requested 2026-12-09. Checked
+        // empirically (same throwaway-MathField method as every other
+        // builtin above): neither "eye" nor "zeros" collides with
+        // MathQuill's native autoOperatorNames table (both come back as
+        // plain typed letters, "eye\left(4\right)"/
+        // "zeros\left(3,2\right)"), so both get the identical literal-
+        // substring-gated-on-"(" treatment. eye(n) is a deliberate plain
+        // alias onto identityOf() (see that function's own comment for
+        // why); zeros needs its own parseZerosCall() for the optional
+        // second argument (see its comment above).
+        if (src.startsWith("eye", pos) && (src.startsWith("(", pos + 3) || src.startsWith("\\left(", pos + 3))) {
+          pos += 3;
+          return callScalarToMatrixFn(identityOf);
+        }
+        if (src.startsWith("zeros", pos) && (src.startsWith("(", pos + 5) || src.startsWith("\\left(", pos + 5))) {
+          pos += 5;
+          return parseZerosCall();
         }
         // rank(M) / eigenvals(M) — TODO.md's "common CAS functions"
         // Phase 2. Checked empirically the same way as every other
@@ -8123,6 +8197,61 @@
               line.el.classList.remove("has-result");
             }
             completionOnFieldEdited(mathField);
+            // User-reported bug, 2026-12-09: typing real content into a
+            // line (which immediately converts it to this "math" type —
+            // see wirePendingInput()'s own catch-all fallthrough) and
+            // then deleting it back to empty left the line stuck as an
+            // empty "math" line forever — the heading/matrix/program/
+            // text/graph bare-trigger characters ("#"/"["/"{"/etc.) are
+            // all gated on `line.type === "pending"` (wirePendingInput()),
+            // which a "math"-typed line never satisfies again, even once
+            // genuinely empty. matrix/program lines already revert to
+            // pending the moment their one remaining cell/statement is
+            // emptied (revertToPending()/revertProgramToPending(), both
+            // called from their own deleteOutOf handlers) — this is the
+            // same convention, just reached from this field's "edit"
+            // handler instead, since deleteOutOf only fires on the ONE
+            // EXTRA Backspace press once the field is already empty, not
+            // on the ordinary keystroke that actually empties it (the
+            // realistic, more common case — confirmed live: a user who
+            // backspaces until the line looks empty and stops there,
+            // without one more "nothing left to delete" press, never
+            // reaches deleteOutOf at all).
+            //
+            // Deferred via setTimeout rather than reverting right here:
+            // this handler can fire mid-way through convertToMath()'s
+            // OWN buffered-replay loop (a few characters, typed as fast
+            // as a paste, can transiently pass through an empty state —
+            // e.g. a buffered backspace-equivalent is not a real
+            // scenario today, but a future buffered sequence doing so
+            // is not provably impossible) or from inside MathQuill's own
+            // keystroke-handling call stack — replacing `line.el` out
+            // from under either of those while they're still running
+            // would be reentrant DOM surgery on a live call stack, the
+            // exact shape of failure this file's own "every line.type
+            // dispatcher needs a case" lesson warns is how a silent
+            // whole-app freeze has happened before. Re-checking
+            // `line.type`/`line.mathField === mathField`/`latex() === ""`
+            // again once deferred guards against the line having since
+            // been removed, re-converted, or had new content typed
+            // before this runs.
+            if (mathField.latex() === "") {
+              setTimeout(function () {
+                if (line.type === "math" && line.mathField === mathField && mathField.latex() === "") {
+                  // focusLine(), not a bare revertToPending(), so the
+                  // caret actually lands in the new pending div — same
+                  // "focus the line this just produced" convention
+                  // matrixDeleteOutOf() already uses for its own
+                  // revertToPending() call. Without this, the field that
+                  // had real keyboard focus a moment ago (the one just
+                  // emptied) is gone, replaced by a brand-new element
+                  // nothing has focused yet, so the very next keystroke
+                  // (plausibly immediate, since the user is mid-typing)
+                  // would land nowhere.
+                  focusLine(revertToPending(line), true);
+                }
+              }, 0);
+            }
           }
         }
       });
@@ -8268,9 +8397,13 @@
       }
     }
 
-    // Reverses convertToMatrix: turns the (now-empty) matrix line back into
-    // a plain editable pending line, the same way an empty heading or math
-    // line disappears when you backspace through it.
+    // Reverses convertToMatrix (and, since 2026-12-09, an emptied plain
+    // math line too — see convertToMath()'s own "edit" handler below):
+    // turns the line back into a plain editable pending line. Also used
+    // for a math line, hence `delete line.mathField` alongside the
+    // matrix-only properties — deleting a property that was never set
+    // is a harmless no-op either way, so one shared function covers
+    // both callers without needing a type-specific variant.
     function revertToPending(line) {
       var el = document.createElement("div");
       el.className = "line pending";
@@ -8283,6 +8416,7 @@
       delete line.rows;
       delete line.grid;
       delete line.name;
+      delete line.mathField;
       wireLineKeydown(line);
       wirePendingInput(line);
       return line;
@@ -11293,6 +11427,11 @@
         // happens. floor/ceil/round/mod/dot/cross/norm/identity are
         // plain literal-substring names, same tier as mean/trace/etc.
         "floor", "ceil", "round", "mod", "gcd", "lcm", "dot", "cross", "norm", "identity",
+        // "zeros/eye matrix constructors" item. Plain literal-substring
+        // names, same tier as identity/floor/mean/trace/etc. above —
+        // checked empirically, neither collides with MathQuill's native
+        // autoOperatorNames table.
+        "eye", "zeros",
         // "common CAS functions" Phase 2. Both are plain literal-
         // substring names, same tier as floor/mean/trace/etc. above —
         // checked empirically, neither collides with MathQuill's native

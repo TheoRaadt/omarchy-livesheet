@@ -21,6 +21,50 @@ ApplicationWindow {
     Material.accent: theme.accent
     Material.roundedScale: theme.radius
 
+    // Bug fix, 2026-12-09 (user-reported: the quit-time Save/Don't Save/
+    // Cancel prompt had stopped appearing at all): the ONLY path that ever
+    // ran checkDirtyThenQuitOrPrompt() below was the in-page Ctrl+Q
+    // shortcut's "livesheet:quit" fake-navigation (see
+    // onNavigationRequested further down) — there was no onClosing handler
+    // on this window at all, so ANY other way of closing it (the window's
+    // own title-bar/X button, a window-manager "close window" keybind,
+    // anything that sends a real close request rather than a literal
+    // Ctrl+Q keystroke inside the focused page) went straight through
+    // ApplicationWindow's own default close handling, which just closes
+    // (and, being the only window, quits) immediately — never asking the
+    // page anything. Confirmed live: a real Hyprland graceful close
+    // request (`hl.dsp.window.close`, the same xdg-shell "close" signal a
+    // title-bar close button sends) on a document with real unsaved edits
+    // quit the app immediately with no prompt, while Ctrl+Q on the exact
+    // same unsaved state correctly showed it — proving the dirty-tracking
+    // itself was never actually broken, only reachable from one of the
+    // (at least) two ways this app can be closed.
+    //
+    // `reallyQuitting` guards against a real, confirmed reentrancy bug
+    // found WHILE verifying this very fix: Qt.quit() turns out to ALSO
+    // request this window close (it does not just tear down the event
+    // loop directly, despite that being the natural-seeming assumption,
+    // and despite the already-existing pendingQuitAfterSave/Save-button
+    // flow elsewhere in this file having called Qt.quit() from inside a
+    // runJavaScript callback for days without anyone noticing this) —
+    // so a naive onClosing that unconditionally set close.accepted=false
+    // and re-ran the dirty check on EVERY close request sent Qt.quit()
+    // back into onClosing again, forever: confirmed live as the app
+    // surviving indefinitely at ~80% CPU after a Ctrl+Q on a perfectly
+    // clean (not dirty) document, which should have quit immediately
+    // with no dialog at all. Setting `reallyQuitting = true` immediately
+    // before the one real Qt.quit() call (in checkDirtyThenQuitOrPrompt()
+    // below) and short-circuiting onClosing when it's already true breaks
+    // the cycle: the SECOND, Qt.quit()-induced close request is let
+    // through via the default accept instead of being vetoed again.
+    property bool reallyQuitting: false
+
+    onClosing: function (close) {
+        if (reallyQuitting) return
+        close.accepted = false
+        checkDirtyThenQuitOrPrompt()
+    }
+
     // --- Save/load state -------------------------------------------------
     // See TODO.md's "Native save/load for the notebook" entry for the full
     // design. backend.lastDocumentPath (a real QSettings-backed Q_PROPERTY,
@@ -74,7 +118,10 @@ ApplicationWindow {
             showStatus(ok ? qsTr("Saved to %1").arg(path) : error, ok)
             if (pendingQuitAfterSave) {
                 pendingQuitAfterSave = false
-                if (ok) Qt.quit()
+                // reallyQuitting = true first — see onClosing's own
+                // comment: Qt.quit() requests this window close too, and
+                // without this guard that re-enters onClosing forever.
+                if (ok) { reallyQuitting = true; Qt.quit() }
             }
         })
     }
@@ -90,6 +137,31 @@ ApplicationWindow {
         } else {
             showStatus(qsTr("Could not open %1").arg(path), false)
         }
+    }
+
+    // Shared by BOTH ways this app's close can be requested (the in-page
+    // Ctrl+Q "livesheet:quit" fake-navigation, and this window's own
+    // onClosing above, for a window-manager-initiated close) — see
+    // onClosing's own comment for why a single shared function matters
+    // here. Asks the page itself whether there's anything unsaved
+    // (comparing its own collectDocumentForSave() against the
+    // window.__lastSavedDocumentJson baseline this file maintains — see
+    // pushJsonToPage()/saveToPath() above) and only interposes the
+    // three-way confirmation dialog if so. collectDocumentForSave() might
+    // not exist yet if this lands before the frontend half of save/load
+    // does, in which case this degrades to the old "always quit
+    // immediately" behavior rather than erroring.
+    function checkDirtyThenQuitOrPrompt() {
+        preview.runJavaScript(
+            "typeof collectDocumentForSave === 'function' ? " +
+            "JSON.stringify(collectDocumentForSave()) !== (window.__lastSavedDocumentJson || '') : false",
+            function (dirty) {
+                if (dirty) quitConfirmDialog.open()
+                // reallyQuitting = true first — see onClosing's own
+                // comment: Qt.quit() requests this window close too, and
+                // without this guard that re-enters onClosing forever.
+                else { reallyQuitting = true; Qt.quit() }
+            })
     }
 
     // Transient feedback for an action with no dialog of its own to show a
@@ -289,6 +361,11 @@ ApplicationWindow {
                     text: qsTr("Don't Save")
                     onClicked: {
                         quitConfirmDialog.close()
+                        // reallyQuitting = true first — see onClosing's
+                        // own comment: Qt.quit() requests this window
+                        // close too, and without this guard that
+                        // re-enters onClosing forever.
+                        reallyQuitting = true
                         Qt.quit()
                     }
                 }
@@ -365,23 +442,10 @@ ApplicationWindow {
                 request.reject()
                 exportDialog.open()
             } else if (target === "livesheet:quit") {
-                // Ask the page itself whether there's anything unsaved
-                // (comparing its own collectDocumentForSave() against the
-                // window.__lastSavedDocumentJson baseline this file
-                // maintains — see pushJsonToPage()/saveToPath() above) and
-                // only interpose the three-way confirmation dialog if so.
-                // collectDocumentForSave() might not exist yet if this
-                // lands before the frontend half of save/load does, in
-                // which case this degrades to the old "always quit
-                // immediately" behavior rather than erroring.
+                // See checkDirtyThenQuitOrPrompt() below (shared with
+                // onClosing, further down) for what this actually does.
                 request.reject()
-                preview.runJavaScript(
-                    "typeof collectDocumentForSave === 'function' ? " +
-                    "JSON.stringify(collectDocumentForSave()) !== (window.__lastSavedDocumentJson || '') : false",
-                    function (dirty) {
-                        if (dirty) quitConfirmDialog.open()
-                        else Qt.quit()
-                    })
+                checkDirtyThenQuitOrPrompt()
             } else if (target === "livesheet:copy") {
                 // The multi-line-selection Ctrl+C override (notebook.html)
                 // stashes the text it wants copied on this global first,
