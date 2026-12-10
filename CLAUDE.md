@@ -56,6 +56,40 @@ Default to coordinating, not implementing everything yourself:
   — the point is that a later session (or a fresh subagent with no
   memory) can act on it without re-doing that work.
 
+## Regression testing (`bin/test-live`)
+
+`bin/test-live` is the comprehensive live regression suite (229+ checks
+as of 2026-12-10) that drives the real compiled app end-to-end — CDP,
+`wtype`, `hyprctl`, `grim` — through literally everything described in
+the app's own F1 help: every line type, every evaluator builtin, every
+keyboard shortcut, the F2 menu, spell check, and the native-only
+features (save/open/export/quit prompt) that a browser-only check can
+never reach. It exists specifically because several real bugs (the
+quit-prompt not appearing, spell check doing nothing, and a completely
+broken Ctrl+Shift+P/auto-load path) shipped and went unnoticed for a
+while under the older, thinner test coverage.
+
+- **Run it after every update to livesheet** — any change to
+  `src/notebook.html`, `src/main.cpp`, `src/backend.*`, `src/theme.*`,
+  or `src/Main.qml`, whether done directly or via a subagent. Treat a
+  green `bin/test-live` run the same way you'd treat a passing `bin/test`
+  (the QtTest backend suite) — a prerequisite for calling delegated work
+  verified, not an optional extra. (`--no-build` skips the rebuild step
+  if you already built; `--only-native` runs just the slower
+  native-dialog checks.)
+- **Whenever a feature is added, changed, or removed, update
+  `bin/test-live` in the same batch of work** so its coverage never
+  drifts behind what the app actually does — the same drift problem
+  this file's own README/TODO/PROGRESS discipline already guards
+  against, applied to this suite too. Prefer deriving what to check
+  from the app's own live DOM/menu content (the way the suite's
+  existing DISCOVERY/anti-drift checks do) over hand-adding a parallel
+  hardcoded list, wherever that's practical for the new feature's shape.
+- Whichever subagent builds or changes a feature (`frontend`, `backend`,
+  or `debugger` fixing a bug) is responsible for adding or updating that
+  feature's `bin/test-live` coverage as part of the same delegation —
+  don't treat it as a separate follow-up task to remember later.
+
 ## Intellectual property
 
 This project deliberately mirrors a lot of Mathcad's own conventions
