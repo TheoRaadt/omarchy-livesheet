@@ -352,4 +352,25 @@ doesn't apply), and a fix for `Super+A` (select-all) not working. See
 - A structure that's been typed into at all still can't be one-shot
   deleted via Backspace — intentional safety scope (see `PROGRESS.md`),
   not a gap.
+- An unnamed matrix built via the bare `[` shortcut (the structured
+  grid widget, Mathcad's own pre-existing matrix-entry convention)
+  can't be extended with `+`/`-` another matrix on the SAME line —
+  typing an operator while still focused in its trailing cell just
+  inserts it into that cell's own value instead of exiting the matrix
+  (found/confirmed live 2026-12-10, see `PROGRESS.md`'s same-dated
+  entry for the exact repro). Deliberately left unfixed: whether
+  typing an operator at the trailing cell's edge should auto-exit the
+  matrix is a genuine, ambiguous product decision (a cell's own value
+  can legitimately BE an arithmetic expression like `2+3`, so the
+  keystroke alone can't say which the user means) — not a technical
+  gap with an obvious narrow fix. The two already-working ways to
+  combine two matrices remain: name both and combine via a third line,
+  or use the inline-literal syntax (`[1,2;3,4]+[5,6;7,8]`) mid-
+  expression — which itself can't be the very FIRST thing typed on a
+  line either, since a bare leading `[` is already claimed by the grid
+  shortcut. If this comes up again from real use, the open question to
+  resolve first is specifically: should the grid widget offer an
+  explicit "convert to inline-literal text and keep typing" gesture
+  (e.g. on Tab/Right-arrow exit, if an operator follows), rather than
+  guessing intent from a bare `+`/`-` keystroke.
 

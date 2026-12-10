@@ -954,6 +954,92 @@ async function sectionMatrices(cdp) {
     return r.kind === "scalar" && r.scalarText === "5";
   });
 
+  // A real user bug report (2026-12-10): typing "[1,2]" and then
+  // EXPLICITLY typing the closing "]" yourself (a perfectly natural
+  // habit — the same typeover convention this whole app relies on for
+  // every auto-paired "(" too) moves the cursor PAST the just-closed
+  // bracket. Continuing with ";3,4" to add a second row then fell
+  // through to the UNRELATED ";"->\ldots range-operator shortcut
+  // (cursorInsideBracketLiteral() correctly says the cursor is no
+  // longer inside the bracket — it genuinely isn't), silently
+  // producing "2*[1,2]...3,4" with no error at all instead of the
+  // second matrix row the user was still trying to type. Root-caused
+  // and fixed via a new cursorRightAfterBracketLiteralClose() check
+  // (insertChar()'s ";" branch) that steps back inside via a single
+  // "Left" keystroke before typing the literal ";" — exactly what a
+  // real Left-arrow press already does, confirmed live before this
+  // fix existed. Pre-fix, this produced a parse error (a bare
+  // "\ldots" inside an arithmetic expression) instead of the correct
+  // matrix result.
+  await check("';' right after a just-closed bracket literal reopens it, not \\ldots", async () => {
+    const r = await cdp.eval(`__t.evalMath("2*[1,2];3,4")`);
+    return {
+      pass: r.kind === "matrix" && r.matrixCells[0][0] === "2" && r.matrixCells[0][1] === "4" &&
+        r.matrixCells[1][0] === "6" && r.matrixCells[1][1] === "8",
+      detail: JSON.stringify(r),
+    };
+  });
+  await check("';' still means the range operator outside any bracket literal (no regression)", async () => {
+    const r = await cdp.eval(`__t.evalMath("i:0;5")`);
+    return { pass: r.preEqLatex.indexOf("\\ldots") !== -1, detail: JSON.stringify(r) };
+  });
+  await check("nested matrix-of-matrices literal still parses (no regression)", async () => {
+    const r = await cdp.eval(`__t.typeMath("[[1,2];[3,4]]")`);
+    return { pass: r.latex === "\\left[\\left[1,2\\right];\\left[3,4\\right]\\right]", detail: JSON.stringify(r) };
+  });
+
+  // Same bug family, one level down: a matrix CELL's own value can be
+  // an inline literal too (F1: "each cell its own expression") — found
+  // live while investigating the ";" report above, not itself part of
+  // it. The matrix-cell ","/";" keydown handling (document-level,
+  // separate code path from insertChar() above) unconditionally
+  // treated every "," / ";" as "add a column"/"add a row" to the OUTER
+  // grid, with no cursorInsideBracketLiteral() check at all — so
+  // typing "[1,2;3,4]" as a cell's own value silently exploded into
+  // extra outer cells/rows instead of becoming that one cell's nested
+  // literal. Driven via real "[" (triggerPending-equivalent) + real
+  // ","/";" keydowns, the same way the "named matrix A:[" test above
+  // exercises the document-level matrix-cell handling.
+  await check("matrix cell holds its own nested inline literal (not corrupted by the outer grid's ,/; handling)", async () => {
+    await cdp.eval(`(function(){
+      var l = createPendingLine(); l.el.focus(); l.el.textContent = "[";
+      l.el.dispatchEvent(new Event("input", { bubbles: true }));
+      window.__mB = indexOf(l);
+    })()`);
+    await cdp.eval(`(function(){ lines[window.__mB].rows[0][0].focus(); })()`);
+    await cdp.eval(`document.activeElement.closest(".matrix-cell")._line.rows[0][0].typedText("[1");0`);
+    await pressKey(cdp, { key: ",", code: "Comma", text: "," });
+    await cdp.eval(`document.activeElement.closest(".matrix-cell")._line.rows[0][0].typedText("2");0`);
+    await pressKey(cdp, { key: ";", code: "Semicolon", text: ";" });
+    await cdp.eval(`document.activeElement.closest(".matrix-cell")._line.rows[0][0].typedText("3,4]");0`);
+    const r = await cdp.eval(`(function(){
+      var l = lines[window.__mB];
+      return { rows: l.rows.length, cols: l.rows[0].length, cellLatex: l.rows[0][0].latex() };
+    })()`);
+    return {
+      pass: r.rows === 1 && r.cols === 1 && r.cellLatex === "\\left[1,2;3,4\\right]",
+      detail: JSON.stringify(r),
+    };
+  });
+  await check("matrix cell ,/; still grow the outer grid when not inside a nested literal (no regression)", async () => {
+    await cdp.eval(`(function(){
+      var l = createPendingLine(); l.el.focus(); l.el.textContent = "[";
+      l.el.dispatchEvent(new Event("input", { bubbles: true }));
+      window.__mC = indexOf(l);
+    })()`);
+    await cdp.eval(`(function(){ lines[window.__mC].rows[0][0].focus(); })()`);
+    await cdp.eval(`document.activeElement.closest(".matrix-cell")._line.rows[0][0].typedText("1");0`);
+    await pressKey(cdp, { key: ",", code: "Comma" });
+    await cdp.eval(`document.activeElement.closest(".matrix-cell")._line.rows[0][1].typedText("2");0`);
+    await pressKey(cdp, { key: ";", code: "Semicolon" });
+    await cdp.eval(`document.activeElement.closest(".matrix-cell")._line.rows[1][0].typedText("3");0`);
+    const r2 = await cdp.eval(`(function(){
+      var l = lines[window.__mC];
+      return { rows: l.rows.length, cols: l.rows[0].length };
+    })()`);
+    return { pass: r2.rows === 2 && r2.cols === 2, detail: JSON.stringify(r2) };
+  });
+
   await check("scalar * matrix", async () => {
     await cdp.eval(`__t.typeMath("B:[2,0;0,2]")`); // placeholder to prove literal works standalone too
     const r = await cdp.eval(`__t.evalMath("trace(2*[1,0;0,1])")`);

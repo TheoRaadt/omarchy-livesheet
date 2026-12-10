@@ -7977,6 +7977,53 @@
       }
       return false;
     }
+    // Companion to cursorInsideBracketLiteral() above, for the one gap
+    // that check deliberately doesn't cover: the cursor sitting
+    // immediately to the RIGHT of a matrix literal's own closing
+    // bracket, rather than inside it. Found live (not in any design
+    // doc) debugging a user report of typing "[1,2]" (closing the
+    // bracket themselves, a perfectly natural thing to do — the same
+    // "typeover" convention this app relies on everywhere else a typed
+    // "(" or "[" auto-pairs) and then continuing with ";3,4" to add a
+    // second row: MathQuill's own typeover moves the cursor PAST the
+    // auto-matched "]" the instant a matching "]" is typed, so by the
+    // time ";" arrives the cursor is genuinely outside the bracket —
+    // cursorInsideBracketLiteral() correctly says so, and the ";"
+    // falls through to the unrelated \ldots (range-operator) shortcut
+    // with no error, silently producing a nonsense result
+    // ("2\cdot[1,2]\ldots3,4") instead of the second matrix row the
+    // user was still trying to type.
+    //
+    // Confirmed empirically (the same rigor every other MathQuill-
+    // internals claim in this file gets) that `cursor[-1]` — the
+    // cursor's immediate left SIBLING within its own current block, a
+    // different relationship than cursorInsideBracketLiteral()'s
+    // ancestor walk — is the exact same bracket command object
+    // (ctrlSeq "\left[") once its matching "]" has just been typed.
+    // Reusing "\left[" as the marker is safe for the same reason
+    // cursorInsideBracketLiteral() already relies on: this app's
+    // grammar has no other use of a literal "[" anywhere (confirmed by
+    // grep — floor/ceil are plain function calls, not bracket
+    // notation), so this object can only ever be a matrix literal's
+    // own bracket, never a false positive from some unrelated
+    // construct.
+    //
+    // Deliberately NOT gated on cursorAtFieldRoot() or any other
+    // nesting check: a matrix-of-matrices literal (`[[1,2];[3,4]]`,
+    // PROGRESS.md 2026-12-04) sitting right after ITS inner closing
+    // bracket is already correctly handled by cursorInsideBracketLiteral()
+    // alone (the cursor is still inside the OUTER bracket's own block
+    // at that point, so that check already returns true and this
+    // function is never even reached for that case — confirmed live:
+    // typing "[[1,2]" gives cursor.parent !== root, i.e. still nested,
+    // while the exact same "\left[" marker shows up on cursor[-1]
+    // regardless of nesting depth, which is why this function alone
+    // would be unsafe as the ONLY check but is safe as the fallback
+    // tried only once cursorInsideBracketLiteral() has already said no).
+    function cursorRightAfterBracketLiteralClose(mathField) {
+      var left = mathField.__controller.cursor[-1];
+      return !!left && left.ctrlSeq === "\\left[";
+    }
     // odesolve()'s own rhsEquation argument needs a literal "=" (TODO.md's
     // "higher-order differential equations" item — "y''=f(x,y,y')" has
     // exactly one top-level "="), but the global keydown listener below
@@ -8094,6 +8141,17 @@
       // overrides wired up, so it never saw this collision).
       else if (ch === ";") {
         if (cursorInsideBracketLiteral(mathField)) mathField.typedText(";");
+        // See cursorRightAfterBracketLiteralClose()'s own comment: the
+        // user just typed their own closing "]" (or MathQuill's
+        // typeover already carried them past an auto-matched one) and
+        // is still trying to add another row to that SAME literal —
+        // step back inside it first, same as a real Left-arrow
+        // keypress would, rather than silently falling through to the
+        // unrelated range-operator shortcut below.
+        else if (cursorRightAfterBracketLiteralClose(mathField)) {
+          mathField.keystroke("Left");
+          mathField.typedText(";");
+        }
         else mathField.cmd("\\ldots");
       }
       // Mathcad's own bare (unmodified) shortcuts for the summation/
@@ -12789,13 +12847,35 @@
       var cellEl = e.target.closest ? e.target.closest(".matrix-cell") : null;
       if (cellEl && cellEl._line) {
         var mLine = cellEl._line, r = cellEl._row, c = cellEl._col;
+        // A cell's own value can itself be an inline matrix literal (a
+        // genuine, already-shipped case — PROGRESS.md 2026-12-04's
+        // matrix-of-matrices, "each cell its own expression" per the F1
+        // help) — found live while investigating a user's matrix-input
+        // bug report, not part of that report itself: unlike insertChar()'s
+        // own "," / ";" handling on an ordinary math line (which already
+        // checks cursorInsideBracketLiteral()/cursorRightAfterBracketLiteralClose()
+        // before treating either as special), THIS block unconditionally
+        // treated every typed "," / ";" as "add a column"/"add a row" to
+        // the OUTER grid, with no check at all — so typing "[1,2;3,4]" as
+        // a CELL's own value silently exploded into extra outer cells/rows
+        // instead of becoming that one cell's nested literal. Mirrors
+        // insertChar()'s exact same two checks, just against the CELL's
+        // own field rather than a line's.
+        var cellField = mLine.rows[r][c];
         if (e.key === ",") {
+          if (cursorInsideBracketLiteral(cellField)) return; // literal "," — this cell's own nested matrix literal
           // Adds a new column to the current row and moves into it.
           e.preventDefault(); e.stopImmediatePropagation();
           addCellToRow(mLine, r).focus();
           return;
         }
         if (e.key === ";") {
+          if (cursorInsideBracketLiteral(cellField)) return; // literal ";" — this cell's own nested matrix literal
+          if (cursorRightAfterBracketLiteralClose(cellField)) {
+            cellField.keystroke("Left");
+            cellField.typedText(";");
+            return;
+          }
           // Starts a new row (with one empty cell) and moves into it.
           e.preventDefault(); e.stopImmediatePropagation();
           addCellToRow(mLine, addRow(mLine)).focus();

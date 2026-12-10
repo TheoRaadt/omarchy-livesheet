@@ -5363,3 +5363,96 @@ below was verified by building (`bin/build`), running the backend tests
     `bin/test-live --only-native` skips straight to the native-dialog
     sections for a much faster inner loop while iterating on just
     those.
+
+- **2026-12-10 — Fixed two matrix-input bugs found from a user report**
+  ("typing `[` then numbers/a comma doesn't let me build a matrix, and
+  typing `;` gives `…`; separately, a matrix built at the start of a
+  line can't be extended with `+`/`-` another matrix after it").
+  Reproduced live (both headless-Chromium CDP and the real compiled
+  app via `wtype`) before touching any code, per the debugger's own
+  standing discipline — the user's own wording didn't literally match
+  any single mechanism, so the exact trigger took real experimentation
+  to pin down:
+  - **Root cause (confirmed, not guessed)**: typing `[1,2]` and then
+    EXPLICITLY typing the closing `]` yourself — a perfectly natural
+    thing to do, the same typeover convention this app already relies
+    on for every auto-paired `(` — moves the cursor PAST the
+    just-closed bracket (MathQuill's own standard behavior). Continuing
+    with `;3,4` to add a second row then fell through to the UNRELATED
+    `;`→`\ldots` range-operator shortcut (`cursorInsideBracketLiteral()`
+    correctly reports the cursor is no longer inside — it genuinely
+    isn't), silently producing `2*[1,2]…3,4` with no error at all
+    instead of the second row the user was still trying to type.
+    Reproduced the EXACT user-reported symptom this way, live, before
+    writing any fix.
+  - **Fix**: a new `cursorRightAfterBracketLiteralClose(mathField)`
+    helper (mirrors `cursorInsideBracketLiteral()`'s own internals —
+    confirmed empirically that `mathField.__controller.cursor[-1]` is
+    the same bracket command object, `ctrlSeq === "\left["`, once its
+    matching `]` has just been typed) lets `insertChar()`'s `;` branch
+    step back inside via a plain `.keystroke("Left")` (the same
+    recovery a real Left-arrow press already provides) before typing
+    the literal `;`, instead of falling through to `\ldots`.
+  - **Adjacent cases explicitly checked, not assumed safe**: a plain
+    range definition (`i:=0;5`) with no bracket nearby — unaffected,
+    `cursor[-1]` there is a digit node, not a bracket, so the new
+    branch never fires. A matrix-of-matrices nested literal
+    (`[[1,2];[3,4]]`, 2026-12-04) — unaffected, confirmed live that
+    `cursorInsideBracketLiteral()` ALREADY returns true right after the
+    inner `]` (the cursor is still inside the OUTER bracket's own
+    block at that point), so the new fallback is never even reached
+    for that case; the ambiguity only exists at the exact instant the
+    cursor sits adjacent to a bracket with NO enclosing bracket left at
+    all, which is unique to the reported scenario.
+  - **A second, independent bug found live while investigating the
+    first, not itself part of the user's report**: a matrix CELL's own
+    value can itself be an inline literal too (F1 help: "each cell its
+    own expression," already-shipped 2026-12-04 design) — but the
+    matrix-cell `,`/`;` keydown handling (a separate code path,
+    document-level, not `insertChar()`) unconditionally treated every
+    `,`/`;` as "add a column"/"add a row" to the OUTER grid, with NO
+    `cursorInsideBracketLiteral()` check at all. Typing `[1,2;3,4]` as
+    one cell's own value silently exploded into extra outer
+    cells/rows instead of becoming that cell's nested literal (e.g. a
+    1×1 matrix intended to hold `[1,2;3,4]` in its one cell instead
+    became a 2×2 grid of scalars). Fixed by applying the identical two
+    checks (`cursorInsideBracketLiteral()`/
+    `cursorRightAfterBracketLiteralClose()`, against the CELL's own
+    field) to both the cell's `,` and `;` handlers, falling through to
+    MathQuill's own default literal-character insertion when either is
+    true. Confirmed the ordinary (non-nested) case — typing `,`/`;` in
+    a cell to grow the OUTER grid — still works unchanged.
+  - **A third thing found, deliberately left UNFIXED — a genuine
+    product question, not a technical gap**: the user's second
+    complaint ("I can type a matrix but can not get behind it to add
+    or subtract another matrix to it") is real and reproducible —
+    typing `+`/`-` directly while still focused in an unnamed matrix's
+    trailing cell (without first pressing Tab/Right-arrow, which
+    already correctly steps out to the next line) just inserts the
+    operator into that cell's own value instead of exiting the matrix
+    (confirmed live: a 1×2 matrix's trailing cell `2` became `2+`, then
+    `2+\left[\right]` on typing `[` next). No safe, narrow code fix for
+    this exists: a cell's own value can legitimately BE an arithmetic
+    expression (`2+3`), so there's no way to tell from the keystroke
+    alone whether `+` means "continue this cell's value" or "exit the
+    matrix and continue the line" — making any auto-exit heuristic
+    here `+` inherently ambiguous, not a bug to patch. The two already-
+    working, already-documented ways to combine two matrices remain:
+    name both and combine on a third line (`A:=[...]`, `B:=[...]`,
+    `A+B=`), or use the inline-literal syntax mid-expression (which
+    itself requires NOT starting the line with a bare `[`, since that
+    bare shortcut is Mathcad's own pre-existing matrix-grid trigger —
+    see TODO.md's "Known rough edges").
+  - 5 new/updated `bin/test-live` checks (the exact bracket-reentry
+    repro, a no-regression range-operator check, a no-regression
+    nested-matrix-literal check, the matrix-cell nested-literal repro,
+    and a no-regression plain-grid-growth check) — confirmed the suite
+    actually catches both fixed bugs, not just that it passes against
+    already-correct code: `git stash`-reverted the `src/notebook.html`
+    fix, rebuilt, re-ran — exactly the 2 bug-specific checks failed
+    (with the EXACT pre-fix symptom in their failure detail: `\ldots`
+    producing a "matrix literal: missing closing ]" error, and the
+    cell-corruption producing a 2×2 grid instead of a 1×1 cell), every
+    other check (232 of 234) stayed green — then restored the fix,
+    rebuilt, reconfirmed all 234 checks green. `bin/test`'s 14 cases
+    also unaffected (this was a pure `src/notebook.html` change).

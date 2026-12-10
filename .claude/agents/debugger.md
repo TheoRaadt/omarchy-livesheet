@@ -564,3 +564,57 @@ not generic advice. Nothing here yet; this agent is new as of
     buggy" rather than "the regex never existed on the page side at
     all," and alone explained roughly a dozen cascading test failures
     at once.
+
+- 2026-12-10: A user's garbled, non-native-English bug description
+  ("typing `[` then numbers/a comma doesn't let me build a matrix...
+  typing `;` gives `…`") did NOT match the mechanism it looked like it
+  should on first read (the structured matrix-grid widget's own
+  `,`/`;` handling, which turned out to already work correctly, live-
+  tested every way I could think of). The actual trigger only
+  surfaced from trying the single most ordinary-feeling keystroke of
+  all: typing the CLOSING `]` of an inline matrix literal yourself
+  (`[1,2]`) instead of letting MathQuill's auto-pair supply it, then
+  continuing to type more content. That's a universal, unremarkable
+  habit (same typeover convention this app relies on for every
+  auto-paired `(` too) that silently steps the cursor outside the
+  bracket, so a FOLLOWING `;` meant for a second row instead hits the
+  totally unrelated `;`→`\ldots` range-operator shortcut — producing
+  the user's literal "…" complaint exactly, with no error at all.
+  Lesson: when a user's bug report describes behavior that doesn't
+  reproduce in the most obvious reading of their words, don't conclude
+  "not reproducible" from a handful of plausible-sounding keystroke
+  sequences — try the single most mundane, everyday variant of the
+  action first (closing your own bracket, rather than relying on
+  auto-close) before concluding the report doesn't match reality.
+  Also confirmed a general, reusable disambiguation technique for this
+  whole class of "is cursor genuinely inside bracket X" MathQuill
+  question: `mathField.__controller.cursor[-1]` (the cursor's
+  immediate left SIBLING — a different relationship than the existing
+  `cursorInsideBracketLiteral()` helper's ANCESTOR walk via
+  `cursor.parent`) is the exact same bracket command object
+  (`ctrlSeq === "\left["`) once its matching close has just been
+  typed — safe to key off here specifically because grepping the
+  whole grammar confirmed `[`/`]` has exactly one meaning in this
+  entire app (the matrix literal), so there's no other construct it
+  could be mistaken for. Before trusting a heuristic like this, I
+  explicitly checked the one adjacent case that could plausibly break
+  it (a nested matrix-of-matrices literal, `[[1,2];[3,4]]`) and
+  confirmed live that `cursorInsideBracketLiteral()` already handles
+  that case on its own (cursor right after an INNER close is still
+  inside the OUTER bracket's own block), so the new sibling-based
+  check is only ever reached for the genuinely-outside-every-bracket
+  case — worth remembering as a template for vetting a new MathQuill-
+  internals heuristic against nesting before shipping it.
+  Separately, the exact same bug SHAPE (a `,`/`;` handler with no
+  `cursorInsideBracketLiteral()` check) turned out to exist a second
+  time, independently, in the matrix-CELL keydown handling (a
+  completely separate code path from `insertChar()`, never touched by
+  the first fix) — a cell's own value can legitimately be a nested
+  inline literal (F1: "each cell its own expression"), but typing one
+  there silently exploded into extra outer rows/columns instead.
+  Worth the reminder: once one of this app's several near-duplicate
+  "special character" dispatch paths (`insertChar()` for a plain math
+  line vs. the matrix-cell block vs. program-field vs. text-math-field
+  handling) is found missing a check, grep for the SAME key being
+  special-cased in the other sibling dispatch paths too — they don't
+  share code, so a fix in one doesn't imply the others got it.
