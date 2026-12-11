@@ -796,6 +796,7 @@
         <tr><td><code>=</code></td><td>Evaluate the line — a failed evaluation shows <code>⚠</code> and the specific reason (e.g. an undefined variable, or an incompatible matrix shape) right after the <code>=</code> instead of nothing</td></tr>
         <tr><td><code>e</code>, <code>Ctrl+P</code> (π)</td><td>Built-in constants — no definition needed</td></tr>
         <tr><td>Name + <code>(</code></td><td><code>sin cos tan sec csc cot</code>, their <code>arc-</code> inverses, the <code>-h</code> hyperbolic forms and their inverses, plus <code>ln</code>, <code>log</code>, <code>exp</code> — just type the name</td></tr>
+        <tr><td><em>(typing part of a longer builtin name)</em></td><td>Shows a live completion dropdown of matches (<code>det</code>, <code>trace</code>, <code>solve</code>, <code>mean</code>, <code>quantile</code>, …) — <code>↑</code>/<code>↓</code> to highlight, <code>Enter</code>/<code>Tab</code> to finish typing the highlighted name plus its opening <code>(</code>, <code>Esc</code> to dismiss and keep typing manually</td></tr>
         <tr><td><code>n!</code></td><td>Postfix factorial (not a function call) — non-negative integers only; binds tighter than unary minus and <code>^</code> (<code>-5!</code> = <code>-(5!)</code>, <code>2^3!</code> = <code>2^(3!)</code>)</td></tr>
         <tr><td><code>choose(n,k)</code> / <code>permute(n,k)</code></td><td>Combinations (<code>nCr</code>) / permutations (<code>nPr</code>) of two non-negative integers; <code>k&gt;n</code> gives <code>0</code>, not an error</td></tr>
         <tr><td><code>floor(x)</code> / <code>ceil(x)</code></td><td>Round down / up to the nearest integer</td></tr>
@@ -811,19 +812,25 @@
         <tr><td><code>fpdf(x,d1,d2)</code> / <code>fcdf(x,d1,d2)</code></td><td>F distribution density / cumulative distribution with <code>d1</code>, <code>d2</code> degrees of freedom</td></tr>
         <tr><td><code>betapdf(x,a,b)</code> / <code>betacdf(x,a,b)</code></td><td>Beta distribution density / cumulative distribution with shape parameters <code>a</code>, <code>b</code></td></tr>
         <tr><td><code>Ctrl+&lt;letter&gt;</code> / <code>Ctrl+Shift+&lt;letter&gt;</code></td><td>Greek letter (lower/upper) — see the table below</td></tr>
+        <tr><td><code>Home</code> / <code>End</code></td><td>Jump to the true start/end of the <em>whole</em> field, not just the sub-block the cursor happens to be in (e.g. out of a fraction's numerator) — <code>Ctrl+Home</code>/<code>Ctrl+End</code> already did this; this makes the bare key do it too</td></tr>
+        <tr><td><code>Tab</code> / <code>Shift+Tab</code></td><td>At a line's end/start, steps out to the line after/before it — same convention as a matrix cell/program field/text-region (while inside a fraction, Tab still moves between numerator and denominator first)</td></tr>
+        <tr><td>Arrow keys at a line's edge</td><td><code>↑</code>/<code>↓</code> step to the line above/below, <code>←</code>/<code>→</code> step into the end/start of the adjacent line, once there's nowhere further to go within the current field — works the same way on a plain pending/heading line too, not just a math/graph field</td></tr>
         <tr><td><code>Enter</code></td><td>New line</td></tr>
         <tr><td><code>Backspace</code></td><td>At the start of an empty line, removes it and returns to the end of the previous one</td></tr>
+        <tr><td><code>Backspace</code> / <code>Delete</code> (pending/heading lines, non-empty text)</td><td>At the absolute start/end, merges with the previous/next line — Word's own "join with the adjacent paragraph" gesture — if that adjacent line is also pending/heading; a structured adjacent line (math/matrix/graph/program/text/image) is left alone unless it's completely empty, in which case it's just removed</td></tr>
       </table>
 
       <h3>Matrices</h3>
       <table>
+        <tr><td><em>(entering one)</em></td><td>There's no size prompt — you always type every number and separator yourself, growing the matrix one cell/row at a time as you type <code>,</code>/<code>;</code></td></tr>
         <tr><td><code>,</code></td><td>Add a column to the current row</td></tr>
         <tr><td><code>;</code></td><td>Finish the row, start a new one</td></tr>
-        <tr><td><code>Tab</code> / <code>Shift+Tab</code> / arrows</td><td>Move between cells; step out to the line before/after at the outer edge</td></tr>
+        <tr><td><code>Tab</code> / <code>Shift+Tab</code> / arrows</td><td>Move between cells; step out to the line before/after at the outer edge — the only way to exit a trailing cell and continue typing an expression after the matrix; typing <code>+</code>/<code>-</code> directly extends that cell's own value instead of exiting (a cell's value can legitimately be an expression like <code>2+3</code>, so there's no safe way to tell the two apart from the keystroke alone)</td></tr>
         <tr><td><code>Backspace</code></td><td>Removes an empty trailing cell; empties a 1×1 matrix back to a plain line</td></tr>
         <tr><td><code>Enter</code></td><td>Finish the matrix, start a new line below it</td></tr>
         <tr><td><code>A:[</code></td><td>Names the matrix (only right after <code>A:=</code> with nothing else typed) — makes it a real value</td></tr>
-        <tr><td><code>[1,2;3,4]</code> (mid-expression)</td><td>Inline matrix literal — a real value with no name needed; rows separated by <code>;</code>, cells by <code>,</code>, each cell its own expression</td></tr>
+        <tr><td><code>[1,2;3,4]</code> (mid-expression)</td><td>Inline matrix literal — a real value with no name needed, built the same way: rows separated by <code>;</code>, cells by <code>,</code>, each cell its own expression. Typing the literal's own closing <code>]</code> yourself doesn't finish it for good — a <code>,</code>/<code>;</code> typed right after your own <code>]</code> still extends that same literal with another cell/row, exactly as if you'd stayed inside it</td></tr>
+        <tr><td>A cell holding another <code>[...]</code> literal (a matrix of matrices)</td><td>Accepted while typing (nests to any depth) and evaluates without error, but showing the <em>outer</em> matrix's own <code>=</code> result currently throws <code>⚠ not finite</code> — the result display has no way to render a matrix-valued cell yet (only a plain number or a unit-bearing quantity); a known, unfixed gap, not something to rely on today</td></tr>
         <tr><td><code>2*A</code> / <code>A*2</code> / <code>A/2</code></td><td>Scalar multiplication/division, elementwise</td></tr>
         <tr><td><code>A*B</code></td><td>Real matrix multiplication (columns of the left must match rows of the right)</td></tr>
         <tr><td><code>A+B</code> / <code>A-B</code></td><td>Elementwise addition/subtraction (both matrices must have identical dimensions)</td></tr>
@@ -911,6 +918,7 @@
         <tr><td><em>(an image line)</em></td><td>Atomic and non-editable — no caret, no partial content</td></tr>
         <tr><td><code>Backspace</code> / <code>Delete</code></td><td>Removes the whole image line when it's the one focused</td></tr>
         <tr><td>Arrows / <code>Enter</code></td><td>Move focus to the line before/after, or insert a new line below it</td></tr>
+        <tr><td><code>Tab</code> / <code>Shift+Tab</code></td><td>Step to the line after/before it, same as every other line type</td></tr>
         <tr><td>Save/load, export</td><td>Embedded directly in the save file (base64, for portability) and included in PDF/LaTeX export</td></tr>
       </table>
 

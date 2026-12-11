@@ -164,6 +164,12 @@ Inside a math field:
   ready to become whatever you type next (a heading, a math line, or
   another matrix)
 - **Enter** finishes the matrix and starts a new notebook line below it
+- Typing `+`/`-` directly while still focused in the matrix's own trailing
+  cell doesn't exit it — it extends that cell's own value instead (a
+  cell's value can legitimately be an expression like `2+3`, so the
+  keystroke alone can't tell the two apart). **Tab**/**Shift+Tab** or the
+  arrow keys are the only way to step out and continue typing an
+  expression after the matrix
 
 Matrix cells hold plain numbers, variables, or expressions — including
 one that evaluates to a unit-bearing quantity (e.g. `5kg`) — but they
@@ -235,8 +241,11 @@ a **named matrix** is a real value later lines can use:
   column. `norm(A)` is a vector's Euclidean norm/magnitude
   (`sqrt(dot(A,A))`); v1 is vectors only, not a general matrix
   (Frobenius) norm
-- `identity(n)` returns a new `n`×`n` identity matrix; `n` must be a
-  positive integer
+- `identity(n)` (or the equivalent, more common alternate name
+  `eye(n)` — a plain alias, not a separate implementation) returns a
+  new `n`×`n` identity matrix; `n` must be a positive integer.
+  `zeros(n)` returns an `n`×`n` matrix of zeros; `zeros(m,n)` (two
+  arguments) returns an `m`×`n` matrix of zeros instead
 - `rank(A)` returns the matrix's rank (row-echelon reduction, counting
   non-zero pivot rows) — unlike `det`/`trace`/`inverse`, it accepts a
   non-square matrix too, since rank is defined for any shape. An entry
@@ -267,6 +276,14 @@ moment it's typed, usable with everything above (`2*[1,2;3,4]+A`,
 `det([1,2;3,4])`, ...) without ever naming it first. Indexing directly
 off a literal (`[1,2;3,4]_{1,1}`) isn't supported — name it first if
 you need that.
+
+Typing your own closing `]` doesn't finish the literal for good — a
+`,`/`;` typed right after it still extends that same literal with
+another cell/row, exactly as if the cursor had stayed inside (the same
+holds for a matrix cell's own nested `[...]` literal). This also means
+a bare `;` right after a different, already-closed `[...]` literal (or
+anywhere else with no bracket literal open) is the unrelated `…`
+(ellipsis/range) shortcut instead, same as always.
 
 `@` at the start of a line (Mathcad's own bare shortcut for inserting an
 X-Y plot) starts a **graph** instead of a math field:

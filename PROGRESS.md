@@ -5456,3 +5456,13 @@ below was verified by building (`bin/build`), running the backend tests
     other check (232 of 234) stayed green — then restored the fix,
     rebuilt, reconfirmed all 234 checks green. `bin/test`'s 14 cases
     also unaffected (this was a pure `src/notebook.html` change).
+
+- **2026-12-10 — Synced `README.md` for the above and a prior drift.**
+  `zeros(n)`/`zeros(m,n)`/`eye(n)` (shipped 2026-12-09, above) had never
+  been added to README.md's matrix-functions list at all — pure drift,
+  the same recurring class of gap fixed once before on 2026-11-26.
+  Also added README coverage for the bracket-reentry behavior just
+  fixed above (typing your own closing `]` then `,`/`;` still extends
+  the same literal) and the still-open `+`/`-`-after-a-trailing-cell
+  rough edge (TODO.md's "Known rough edges"), so a reader wouldn't hit
+  either as a surprise.
