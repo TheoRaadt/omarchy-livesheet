@@ -8478,6 +8478,12 @@
       line.el.replaceWith(el);
       line.el = el;
       line.type = "pending";
+      // See wireLineKeydown()'s own "Backspace" check for why this is
+      // set here — protects the single Backspace press immediately
+      // following this revert from being treated as "Backspace on a
+      // genuinely blank line," which would otherwise remove the very
+      // line this revert just prepared for a fresh trigger character.
+      line._justEmptiedGrace = true;
       el._line = line;
       delete line.rows;
       delete line.grid;
@@ -9092,6 +9098,10 @@
       line.el.replaceWith(el);
       line.el = el;
       line.type = "pending";
+      // See revertToPending()'s own comment and wireLineKeydown()'s
+      // "Backspace" check — same one-time grace against an immediately
+      // following extra Backspace press removing this line outright.
+      line._justEmptiedGrace = true;
       el._line = line;
       delete line.statements;
       delete line.bodyEl;
@@ -9918,7 +9928,35 @@
           enter: function () { onEnter(line); },
           deleteOutOf: function (dir) { onDeleteOutOf(line, dir); },
           moveOutOf: function (dir) { onMoveOutOf(line, dir); },
-          edit: function () { renderGraph(line); completionOnFieldEdited(mathField); }
+          edit: function () {
+            renderGraph(line);
+            completionOnFieldEdited(mathField);
+            // Bug report, 2026-12-11: a graph line never had the
+            // equivalent of convertToMath()'s own "edit" handler
+            // empty-check-and-revert (added 2026-12-09 for math lines,
+            // see that function's own comment) — confirmed live that
+            // typing "@", then an expression, then backspacing it all
+            // away left the line stuck as an empty, still-type-"graph"
+            // line FOREVER (even after a generous wait), so retyping a
+            // DIFFERENT trigger character (e.g. "[") just inserted a
+            // literal bracket pair into the still-live graph expression
+            // field instead of ever reaching wirePendingInput()'s
+            // trigger-character check — no matrix (or anything else)
+            // ever got created. Mirrors convertToMath()'s exact
+            // deferred pattern (see its own comment for why this is
+            // deferred via setTimeout rather than reverting inline —
+            // same reentrancy concern applies here) and the SAME
+            // revertToPending() this already uses elsewhere, which also
+            // picks up this bug's own `_justEmptiedGrace` protection
+            // for free.
+            if (mathField.latex() === "") {
+              setTimeout(function () {
+                if (line.type === "graph" && line.mathField === mathField && mathField.latex() === "") {
+                  focusLine(revertToPending(line), true);
+                }
+              }, 0);
+            }
+          }
         }
       });
       line.mathField = mathField;
@@ -10372,6 +10410,46 @@
         if (e.key === "Backspace") {
           var i = indexOf(line);
           if (line.el.textContent === "") {
+            // Bug report, 2026-12-11: a math/graph/matrix/program/text
+            // line that was JUST reverted to "pending" by emptying its
+            // real content (revertToPending()/revertProgramToPending()/
+            // revertTextToPending(), and the deferred empty-check in
+            // convertToMath()'s own "edit" handler) stamps
+            // `_justEmptiedGrace` on the line precisely so the single
+            // VERY NEXT Backspace press doesn't undo that revert's own
+            // purpose. Without this, one extra Backspace press right
+            // after emptying a line's content — a completely ordinary
+            // human habit ("press until it's gone, then once more to be
+            // sure") — fell straight into the `i > 0` branch just below:
+            // README's own documented "Backspace on an empty line
+            // removes it and returns to the end of the previous one"
+            // convention, meant for a genuinely untouched blank line
+            // created via Enter. Confirmed live 2026-12-11 (a 3-line
+            // doc "1"/"2"/"3", middle line backspaced from "2" to empty,
+            // then one more Backspace): the middle line was silently
+            // REMOVED and focus moved to line 0, so a FOLLOWING "["
+            // landed inside "1"'s own math field (producing
+            // "1\left[\right]", a literal bracket pair, not a matrix) —
+            // this is almost certainly the real mechanism behind the
+            // "typing `[`/`@`/etc. right after emptying a line doesn't
+            // trigger the shortcut" report, not a gap in the trigger
+            // characters' own handling (which, per convertToMath()'s
+            // own revert and this same bug's live testing, already
+            // works correctly when the line is reverted and nothing
+            // else touches it first). Deliberately a ONE-TIME grace,
+            // not a permanent exemption: the flag is consumed (deleted)
+            // the instant this branch checks it, so a SECOND extra
+            // Backspace on a line that's been sitting empty for a while
+            // still removes it exactly as before — only the single
+            // press immediately following a revert is protected. A
+            // line created genuinely blank (createPendingLine() et al.)
+            // never has this flag set at all, so the documented
+            // blank-line-removal behavior is completely unchanged for
+            // that case.
+            if (line._justEmptiedGrace) {
+              delete line._justEmptiedGrace;
+              return;
+            }
             if (i > 0) {
               e.preventDefault();
               var prev = lines[i - 1];
@@ -11007,6 +11085,10 @@
       line.el.replaceWith(el);
       line.el = el;
       line.type = "pending";
+      // See revertToPending()'s own comment and wireLineKeydown()'s
+      // "Backspace" check — same one-time grace against an immediately
+      // following extra Backspace press removing this line outright.
+      line._justEmptiedGrace = true;
       el._line = line;
       delete line.segments;
       wireLineKeydown(line);

@@ -704,6 +704,147 @@ async function sectionLineTypes(cdp) {
     const t = await cdp.eval("__t.lastLine().type");
     return t === "text";
   });
+
+  // Regression, 2026-12-11 bug: typing real content on a NON-FIRST line
+  // (converting it to "math"), backspacing it back to empty, and then
+  // pressing Backspace ONE EXTRA time (a completely ordinary "press
+  // until it's gone, and once more to be sure" habit) used to silently
+  // REMOVE the whole line and move focus to the PREVIOUS one, instead of
+  // leaving a fresh empty pending line ready for a new trigger character
+  // — so the trigger character landed in the wrong (previous) line
+  // entirely and never created anything. Fixed via a one-time
+  // `_justEmptiedGrace` flag set by revertToPending()/
+  // revertProgramToPending()/revertTextToPending(); confirmed this
+  // doesn't need a per-trigger-character fix since the revert mechanism
+  // is shared by all of them. One check per bare trigger character,
+  // each against its own fresh 3-line setup so they can't interfere.
+  async function extraBackspaceThenTrigger(triggerText, expectType) {
+    await cdp.eval(`(function(){
+      var l0 = createPendingLine(); convertToMath(l0, "1");
+      var l1 = insertLineAfter(l0); convertToMath(l1, "9");
+      var l2 = insertLineAfter(l1); convertToMath(l2, "3");
+      l1.mathField.focus();
+      window.__eb_mid = indexOf(l1);
+    })()`);
+    const countBefore = await cdp.eval("__t.lineCount()");
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" }); // "9" -> "" (reverts to pending)
+    await sleep(80);
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" }); // the "extra" press
+    await sleep(80);
+    const countAfterExtra = await cdp.eval("__t.lineCount()");
+    if (countAfterExtra !== countBefore) return { ok: false, reason: "line removed by extra Backspace, count " + countBefore + " -> " + countAfterExtra };
+    await cdp.eval(`(function(){
+      var l = lines[window.__eb_mid];
+      l.el.focus();
+      l.el.textContent = ${JSON.stringify(triggerText)};
+      l.el.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await sleep(80);
+    const t = await cdp.eval(`lines[window.__eb_mid].type`);
+    return { ok: t === expectType, reason: "line type after trigger: " + t };
+  }
+  await check('"[" still triggers a matrix after an extra Backspace on an emptied non-first math line (2026-12-11 bug)', async () => {
+    const r = await extraBackspaceThenTrigger("[", "matrix");
+    if (!r.ok) note("extra-backspace [", r.reason);
+    return r.ok;
+  });
+  await check('"@" still triggers a graph after an extra Backspace on an emptied non-first math line', async () => {
+    const r = await extraBackspaceThenTrigger("@", "graph");
+    if (!r.ok) note("extra-backspace @", r.reason);
+    return r.ok;
+  });
+  await check('"{" still triggers a program block after an extra Backspace on an emptied non-first math line', async () => {
+    const r = await extraBackspaceThenTrigger("{", "program");
+    if (!r.ok) note("extra-backspace {", r.reason);
+    return r.ok;
+  });
+  await check('"# " still triggers a title heading after an extra Backspace on an emptied non-first math line', async () => {
+    const r = await extraBackspaceThenTrigger("# ", "heading-1");
+    if (!r.ok) note("extra-backspace # ", r.reason);
+    return r.ok;
+  });
+
+  // Regression: a genuinely blank, NEVER-touched pending line (no
+  // `_justEmptiedGrace` ever set on it) must still be removed by a
+  // single Backspace press at its own start — the documented
+  // README.md "Backspace at the start of an empty line removes it"
+  // feature must stay completely unaffected by the grace-flag fix above.
+  await check("a genuinely blank pending line (never had content) is still removed by Backspace, no false grace", async () => {
+    await cdp.eval(`(function(){
+      var l0 = createPendingLine(); convertToMath(l0, "1");
+      var l1 = insertLineAfter(l0); // genuinely blank, never touched
+      var l2 = insertLineAfter(l1); convertToMath(l2, "3");
+      l1.el.focus();
+      window.__blank_mid = indexOf(l1);
+    })()`);
+    const before = await cdp.eval("__t.lineCount()");
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" });
+    await sleep(80);
+    const after = await cdp.eval("__t.lineCount()");
+    return after === before - 1;
+  });
+
+  // Bug report, 2026-12-11: unlike math/matrix/program/text lines, a
+  // GRAPH line's own "edit" handler never had the empty-check-and-
+  // revert-to-pending logic math lines got on 2026-12-09 — confirmed
+  // live that an emptied graph expression field stayed stuck as type
+  // "graph" forever (even after a long wait), so retyping a different
+  // trigger character just inserted it literally into the still-live
+  // graph field instead of ever reaching the pending-line trigger
+  // mechanism. Fixed by mirroring convertToMath()'s own deferred revert
+  // in convertToGraph()'s "edit" handler.
+  await check("graph line reverts to pending once its expression is emptied, and a trigger character works again", async () => {
+    await cdp.eval(`(function(){
+      var l = createPendingLine();
+      convertToGraph(l);
+      l.mathField.typedText("x");
+      window.__graph_idx = indexOf(l);
+    })()`);
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" });
+    await sleep(200);
+    const typeAfterEmpty = await cdp.eval(`lines[window.__graph_idx].type`);
+    if (typeAfterEmpty !== "pending") { note("graph-revert", "line type after emptying: " + typeAfterEmpty); return false; }
+    await cdp.eval(`(function(){
+      var l = lines[window.__graph_idx];
+      l.el.focus();
+      l.el.textContent = "[";
+      l.el.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await sleep(80);
+    const finalType = await cdp.eval(`lines[window.__graph_idx].type`);
+    return finalType === "matrix";
+  });
+
+  // Matrix/program reverts trigger on an ALREADY-extra Backspace press
+  // (deleteOutOf itself only fires once the cell/statement is already
+  // empty), so they need a SECOND extra press to probe the same grace
+  // window math/graph lines need just one for. Confirms the grace is a
+  // genuine ONE-TIME allowance, not a permanent exemption: a THIRD extra
+  // press must still remove the (by-then-truly-idle) line.
+  await check("matrix: one-time grace absorbs a 2nd extra Backspace after 1x1 revert, but a 3rd still removes the line", async () => {
+    await cdp.eval(`(function(){
+      var l0 = createPendingLine(); convertToMath(l0, "1");
+      var l1 = insertLineAfter(l0); convertToMatrix(l1); l1.rows[0][0].typedText("5");
+      var l2 = insertLineAfter(l1); convertToMath(l2, "3");
+      l1.rows[0][0].focus();
+      window.__mx_mid = indexOf(l1);
+    })()`);
+    const before = await cdp.eval("__t.lineCount()");
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" }); // "5" -> "" (ordinary deletion)
+    await sleep(80);
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" }); // 1st extra: fires deleteOutOf -> revertToPending (+grace)
+    await sleep(80);
+    const afterFirstExtra = await cdp.eval("__t.lineCount()");
+    if (afterFirstExtra !== before) { note("matrix-grace", "line removed on the revert-triggering press itself"); return false; }
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" }); // 2nd extra: should be absorbed by the grace
+    await sleep(80);
+    const afterSecondExtra = await cdp.eval("__t.lineCount()");
+    if (afterSecondExtra !== before) { note("matrix-grace", "line removed by the grace-protected 2nd extra press"); return false; }
+    await pressKey(cdp, { key: "Backspace", code: "Backspace" }); // 3rd extra: grace already consumed, should remove it
+    await sleep(80);
+    const afterThirdExtra = await cdp.eval("__t.lineCount()");
+    return afterThirdExtra === before - 1;
+  });
 }
 
 // ---------------------------------------------------------------------

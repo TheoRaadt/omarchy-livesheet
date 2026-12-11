@@ -618,3 +618,87 @@ not generic advice. Nothing here yet; this agent is new as of
   handling) is found missing a check, grep for the SAME key being
   special-cased in the other sibling dispatch paths too — they don't
   share code, so a fix in one doesn't imply the others got it.
+
+- 2026-12-11: a follow-up report ("still not able to make a matrix after
+  typing `[` at the beginning of a line") did NOT reproduce, despite
+  genuinely thorough effort across every layer available: a synthetic
+  `textContent` + `input`-event dispatch (matching `bin/test-live`'s own
+  `__t.triggerPending()` helper), a real CDP `Input.dispatchKeyEvent` in
+  plain headless Chromium, the same CDP keyevent against the REAL
+  compiled app's `qrc:/notebook.html` (launched with
+  `QTWEBENGINE_REMOTE_DEBUGGING=<port>`), and genuine `wtype` keystrokes
+  delivered to the real focused native window (both a single `[` and the
+  full `[1,2;3,4` sequence) — every one produced the correct matrix grid.
+  Also directly reviewed the one suspect commit named in the manager's
+  own hypothesis (`a0980e6`): its `src/notebook.html` diff is pure F1-
+  help-table markup (`<tr><td>...`), zero script changes, confirmed
+  balanced tag counts and zero console errors/exceptions on page load —
+  not the cause. The one adjacent case that DOES behave differently (by
+  design, not a bug): typing `[` with the cursor at offset 0 of a line
+  that already has OTHER content falls through to MathQuill's own
+  auto-paired-bracket default (wraps the existing content in `[...]`)
+  rather than building a grid, because the pending→matrix conversion is
+  gated on `line.type === "pending"` (a truly empty, unconverted line),
+  not on cursor position — if a user's "beginning of a line" meant this
+  case rather than a genuinely blank line, that's what they'd see, and
+  it's not a bug to fix without a product decision about whether a
+  leading-position `[` should ever retroactively wrap existing content.
+  Non-obvious sandbox-tooling traps hit while chasing this (both now
+  their own memory files): `/usr/bin/chromium` is a wrapper script that
+  injects Omarchy's own default flags on top of whatever you pass, so a
+  `ps aux` match with unfamiliar extra flags on a port you just chose is
+  not proof it's a different, pre-existing instance you shouldn't touch;
+  and `bin/test-live`'s full run (with a rebuild) can exceed the Bash
+  tool's default foreground timeout and get silently killed mid-run,
+  orphaning the spawned `build/livesheet` test instance with no error
+  shown — always launch it backgrounded (`nohup ... & disown`, poll via
+  PID) and pass `--no-build` once the binary is already current. Per
+  CLAUDE.md's debugging doctrine this got reported back to the manager
+  as a non-reproducing report rather than inventing a change to close
+  it out.
+
+- 2026-12-11: The PRIOR same-day "could not reproduce" conclusion above
+  was itself wrong, but in a way worth its own bullet: it correctly
+  identified that a truly pristine, never-touched empty line works fine
+  for `[`, but it never got the user's actual literal repro steps — it
+  substituted an adjacent scenario it assumed was equivalent ("an empty
+  line" in general) for the one actually reported ("a line that WAS
+  just emptied of real content via Backspace, specifically NOT the
+  document's first line"). Those are NOT the same state from the code's
+  point of view, and the difference is exactly where the real bug lived
+  (see this file's own `revertToPending()`/`_justEmptiedGrace` fix,
+  PROGRESS.md 2026-12-11). Lesson: "could not reproduce" is only a
+  valid conclusion once the EXACT literal sequence in the report has
+  been tried — line count, line position (first vs. not), and the
+  precise number of Backspace presses (exactly enough vs. one extra)
+  all mattered here, and guessing at "an equivalent-seeming" scenario
+  instead of insisting on (or explicitly re-deriving) the literal steps
+  is how a real, confirmed bug got waved off as a non-repro. When a
+  report's phrasing is even slightly ambiguous about an exact count or
+  position, test the full plausible RANGE (first line AND a middle
+  line; exactly-enough backspaces AND one extra) before concluding
+  non-reproducible — don't stop at the first variant that happens to
+  work.
+  Separately, confirmed again that a bug report's own stated
+  observation ("the line still exists... NOT merged away into a
+  previous line") can be factually wrong without the reporter realizing
+  it: the actual mechanism WAS a line removal + focus-move to the
+  previous line, which looked enough like "staying put" that whoever
+  wrote the report didn't catch it — only checking `lines.length`
+  before/after at the DOM level (not eyeballing cursor position)
+  exposed it. Treat a report's own narrated mental model of what
+  happened as a hint about symptoms, never as a verified mechanism —
+  this is the same discipline as the "filed hypothesis is not verified
+  fact" lesson above, just applied to the REPORTER's framing instead of
+  an intermediate investigator's.
+  Also found, while deliberately checking whether the gap was
+  "architectural" (per the task's own instruction to test `@` too): a
+  SECOND, unrelated bug — graph lines never got the 2026-12-09 edit-
+  handler empty-check-and-revert fix at all, so an emptied graph
+  expression field stayed stuck as type `"graph"` forever (confirmed
+  with a 200ms wait, not just one tick), regardless of Backspace count
+  or line position. Worth the reminder: when a task explicitly asks
+  "test whether this generalizes to other trigger characters," don't
+  treat that as a formality once the primary repro is confirmed — it
+  surfaced a real, independent, previously-undiscovered bug here, not
+  just extra confirmation of the one already found.

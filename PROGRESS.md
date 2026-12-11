@@ -5466,3 +5466,61 @@ below was verified by building (`bin/build`), running the backend tests
   the same literal) and the still-open `+`/`-`-after-a-trailing-cell
   rough edge (TODO.md's "Known rough edges"), so a reader wouldn't hit
   either as a surprise.
+
+- **2026-12-11 — Fixed two separate bugs behind the "typing `[` right
+  after emptying a line doesn't start a matrix" report.** A prior
+  investigation (same day) couldn't reproduce this — it only tested a
+  truly pristine, never-touched empty line, which does work. The real
+  repro needed the literal sequence: type real content on a line that
+  is NOT the document's first line, Backspace it back to empty, then
+  press Backspace ONE MORE TIME (an entirely ordinary "press until it's
+  gone, and once more to be sure" habit) before retyping the trigger
+  character.
+  - **Root cause 1 (the general, trigger-agnostic bug)**: the
+    2026-12-09 fix that reverts an emptied math/graph/matrix/program/
+    text line back to type `"pending"` (so a bare trigger character
+    works again) left that line indistinguishable from a line that was
+    always genuinely blank. README's own documented "Backspace at the
+    start of an empty line removes it, merging into the previous one"
+    convention doesn't know the difference, so the very next Backspace
+    press after the revert silently REMOVED the line and moved focus to
+    the previous one — confirmed live with a 3-line doc ("1"/"2"/"3"):
+    emptying line 2 then pressing Backspace once more dropped the line
+    count to 2 and left "[" landing inside line 1's own field
+    (`"1\left[\right]"`, a literal bracket pair), never reaching the
+    trigger mechanism at all. Confirmed this is trigger-agnostic by
+    reproducing the identical mechanism for `@`, `{`, and `"# "` too.
+    Fixed with a one-time `_justEmptiedGrace` flag, set by
+    `revertToPending()`/`revertProgramToPending()`/
+    `revertTextToPending()` and consumed by exactly the next Backspace
+    press on that line — a SECOND extra press (or any Backspace on a
+    line that never had this flag, i.e. a genuinely blank line created
+    via Enter) still removes the line exactly as before. Confirmed live
+    both ways: the fix does NOT protect a genuinely blank line (an
+    untouched blank line between two math lines is still removed by a
+    single Backspace, exactly as documented), and for a matrix/program
+    line (whose own revert itself requires one extra press to fire,
+    unlike math/graph's revert which fires on the ordinary emptying
+    keystroke) a THIRD extra press — after the grace absorbs the
+    second — still correctly removes the line.
+  - **Root cause 2 (graph-specific, found while checking whether the
+    gap was "architectural" per the report's own request)**: unlike
+    math/matrix/program/text lines, a GRAPH line's `edit` handler never
+    got the 2026-12-09 empty-check-and-revert logic at all — confirmed
+    live that emptying a graph line's expression left it stuck as type
+    `"graph"` FOREVER (not just one extra Backspace away from trouble —
+    no amount of waiting or further Backspace presses ever reverted it
+    on its own), so any later trigger character just typed literally
+    into the still-live graph expression field. Fixed by mirroring
+    `convertToMath()`'s own deferred revert inside `convertToGraph()`'s
+    `edit` handler (same `setTimeout(0)` pattern, same reentrancy
+    reasoning, and picks up the new `_justEmptiedGrace` protection
+    above for free since both funnel through the same
+    `revertToPending()`).
+  - 7 new `bin/test-live` checks: one extra-Backspace-then-retrigger
+    check per trigger character (`[`, `@`, `{`, `"# "`), a regression
+    check that a genuinely blank line is still removed by a single
+    Backspace, the graph-line revert-then-retrigger check, and the
+    matrix one-time-grace-then-third-press-removes-it check. Full
+    suite: `bin/test` 14/14, `bin/test-live` 241 checks (233 passed, 8
+    pre-existing unrelated "noted" drift items, 0 failed).
